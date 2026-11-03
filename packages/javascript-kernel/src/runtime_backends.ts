@@ -35,8 +35,12 @@ export interface IRuntimeBackend {
   execute(
     code: string,
     executionCount: number,
-    parentMessageId?: string
+    parentMessageId?: string,
+    allowStdin?: boolean
   ): Promise<KernelMessage.IExecuteReplyMsg['content']>;
+  replyInput(requestId: string, value: string): Promise<boolean>;
+  cancelInput(requestId: string, reason: string): Promise<boolean>;
+  cancelInputs(reason: string): Promise<void>;
   complete(
     code: string,
     cursorPos: number
@@ -92,10 +96,31 @@ abstract class AbstractRuntimeBackend implements IRuntimeBackend {
   async execute(
     code: string,
     executionCount: number,
-    parentMessageId?: string
+    parentMessageId?: string,
+    allowStdin?: boolean
   ): Promise<KernelMessage.IExecuteReplyMsg['content']> {
     await this.ready;
-    return this._getRemote().execute(code, executionCount, parentMessageId);
+    return this._getRemote().execute(
+      code,
+      executionCount,
+      parentMessageId,
+      allowStdin
+    );
+  }
+
+  async replyInput(requestId: string, value: string): Promise<boolean> {
+    await this.ready;
+    return this._getRemote().replyInput(requestId, value);
+  }
+
+  async cancelInput(requestId: string, reason: string): Promise<boolean> {
+    await this.ready;
+    return this._getRemote().cancelInput(requestId, reason);
+  }
+
+  async cancelInputs(reason: string): Promise<void> {
+    await this.ready;
+    await this._getRemote().cancelInputs(reason);
   }
 
   /**
@@ -332,7 +357,7 @@ export class IFrameRuntimeBackend extends AbstractRuntimeBackend {
       );
       const remote = Comlink.wrap<IRemoteRuntimeApi>(endpoint);
       const outputProxy = Comlink.proxy((message: RuntimeOutputMessage) => {
-        this._options.onOutput(message);
+        return this._options.onOutput(message);
       });
 
       this._remote = remote;
@@ -473,7 +498,7 @@ export class WorkerRuntimeBackend extends AbstractRuntimeBackend {
     this._worker = worker;
     this._remote = Comlink.wrap<IRemoteRuntimeApi>(worker);
     this._outputProxy = Comlink.proxy((message: RuntimeOutputMessage) => {
-      this._options.onOutput(message);
+      return this._options.onOutput(message);
     });
 
     void this._init();

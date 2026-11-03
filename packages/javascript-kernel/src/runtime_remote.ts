@@ -46,6 +46,9 @@ export function createRemoteRuntimeApi(
         globalScope,
         executor,
         onOutput: message => {
+          if (message.type === 'input_request') {
+            return Promise.resolve(onOutput(makeCloneSafe(message)));
+          }
           emitOutput(onOutput, message);
         }
       });
@@ -54,9 +57,27 @@ export function createRemoteRuntimeApi(
     async execute(
       code: string,
       executionCount: number,
-      parentMessageId?: string
+      parentMessageId?: string,
+      allowStdin?: boolean
     ) {
-      return ensureEvaluator().execute(code, executionCount, parentMessageId);
+      return ensureEvaluator().execute(
+        code,
+        executionCount,
+        parentMessageId,
+        allowStdin
+      );
+    },
+
+    async replyInput(requestId: string, value: string): Promise<boolean> {
+      return ensureEvaluator().replyInput(requestId, value);
+    },
+
+    async cancelInput(requestId: string, reason: string): Promise<boolean> {
+      return ensureEvaluator().cancelInput(requestId, reason);
+    },
+
+    async cancelInputs(reason: string): Promise<void> {
+      ensureEvaluator().cancelInputs(reason);
     },
 
     async preloadModule(moduleName: string): Promise<void> {

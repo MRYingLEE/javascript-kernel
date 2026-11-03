@@ -19,6 +19,8 @@ export type RuntimeOutputMessage =
     }
   | {
       type: 'input_request';
+      requestId: string;
+      parentMessageId: string;
       content: KernelMessage.IInputRequestMsg['content'];
     }
   | {
@@ -74,7 +76,9 @@ export type RuntimeOutputMessage =
 /**
  * Callback invoked when a runtime emits output.
  */
-export type RuntimeOutputHandler = (message: RuntimeOutputMessage) => void;
+export type RuntimeOutputHandler = (
+  message: RuntimeOutputMessage
+) => void | Promise<void>;
 
 /**
  * Output callback passed across Comlink endpoints.
@@ -94,8 +98,12 @@ export interface IRemoteRuntimeApi {
   execute(
     code: string,
     executionCount: number,
-    parentMessageId?: string
+    parentMessageId?: string,
+    allowStdin?: boolean
   ): Promise<KernelMessage.IExecuteReplyMsg['content']>;
+  replyInput(requestId: string, value: string): Promise<boolean>;
+  cancelInput(requestId: string, reason: string): Promise<boolean>;
+  cancelInputs(reason: string): Promise<void>;
   preloadModule(moduleName: string): Promise<void>;
   registerCommTarget(
     targetName: string,

@@ -2,13 +2,18 @@
 // Distributed under the terms of the Modified BSD License.
 
 import type { KernelMessage } from '@jupyterlab/services';
-
 import { JavaScriptExecutor } from './executor';
 import { normalizeError } from './errors';
 import { CommManager } from './comm';
 import type { CommTargetHandler } from './comm';
 import type { RuntimeOutputHandler } from './runtime_protocol';
 import { Widget, createWidgetClasses } from './widgets';
+import {
+  WidgetInputCancelled,
+  WidgetInputError,
+  createWidgetInputRequest,
+  decodeWidgetInputReply
+} from './widget_input';
 
 /**
  * Shared execution logic for iframe and worker runtime backends.
@@ -34,6 +39,7 @@ export class JavaScriptRuntimeEvaluator {
    * Dispose the evaluator and restore patched globals where possible.
    */
   dispose(): void {
+    this.cancelInputs('Runtime disposed');
     this._restoreConsoleOverrides();
     this._restoreDisplay();
     this._restoreWidgets();
@@ -61,55 +67,136 @@ export class JavaScriptRuntimeEvaluator {
   async execute(
     code: string,
     executionCount: number,
-    parentMessageId?: string
+    parentMessageId?: string,
+    allowStdin = false
   ): Promise<KernelMessage.IExecuteReplyMsg['content']> {
-    return this._withParentMessageId(parentMessageId, async () => {
-      // Parse-time errors are syntax errors, so show only `Name: message`.
-      let asyncFunction: () => Promise<any>;
-      let withReturn: boolean;
-      try {
-        const parsed = this._executor.makeAsyncFromCode(code);
-        asyncFunction = parsed.asyncFunction;
-        withReturn = parsed.withReturn;
-      } catch (error) {
-        const normalized = normalizeError(error);
-        return this._emitError(executionCount, normalized, false);
-      }
-
-      // Runtime errors may include useful eval frames from user code.
-      try {
-        const resultPromise = this._evalFunc(asyncFunction);
-
-        if (withReturn) {
-          const result = await resultPromise;
-
-          if (result !== undefined) {
-            if (result instanceof Widget) {
-              this._commManager.displayWidget(result.commId);
-            } else {
-              const data = this._executor.getMimeBundle(result);
-              this._onOutput({
-                type: 'execute_result',
-                bundle: {
-                  execution_count: executionCount,
-                  data,
-                  metadata: {}
-                }
-              });
-            }
-          }
-        } else {
-          await resultPromise;
+    if (this._executionActive) {
+      return this._emitError(
+        executionCount,
+        new Error('Concurrent execution is not supported'),
+        false
+      );
+    }
+    this._executionActive = true;
+    this._inputContext = { parentMessageId, allowStdin };
+    try {
+      return await this._withParentMessageId(parentMessageId, async () => {
+        // Parse-time errors are syntax errors, so show only `Name: message`.
+        let asyncFunction: () => Promise<any>;
+        let withReturn: boolean;
+        try {
+          const parsed = this._executor.makeAsyncFromCode(code);
+          asyncFunction = parsed.asyncFunction;
+          withReturn = parsed.withReturn;
+        } catch (error) {
+          const normalized = normalizeError(error);
+          return this._emitError(executionCount, normalized, false);
         }
 
-        return {
-          status: 'ok',
-          execution_count: executionCount,
-          user_expressions: {}
-        };
+        // Runtime errors may include useful eval frames from user code.
+        try {
+          const resultPromise = this._evalFunc(asyncFunction);
+
+          if (withReturn) {
+            const result = await resultPromise;
+
+            if (result !== undefined) {
+              if (result instanceof Widget) {
+                this._commManager.displayWidget(result.commId);
+              } else {
+                const data = this._executor.getMimeBundle(result);
+                this._onOutput({
+                  type: 'execute_result',
+                  bundle: {
+                    execution_count: executionCount,
+                    data,
+                    metadata: {}
+                  }
+                });
+              }
+            }
+          } else {
+            await resultPromise;
+          }
+
+          return {
+            status: 'ok',
+            execution_count: executionCount,
+            user_expressions: {}
+          };
+        } catch (error) {
+          const normalized = normalizeError(error);
+          return this._emitError(executionCount, normalized, true);
+        }
+      });
+    } finally {
+      this.cancelInputs('Execution finished');
+      this._inputContext = null;
+      this._executionActive = false;
+    }
+  }
+
+  /** Resolve one pending input request. */
+  replyInput(requestId: string, value: string): boolean {
+    const pending = this._pendingInputs.get(requestId);
+    if (!pending) {
+      return false;
+    }
+    this._pendingInputs.delete(requestId);
+    pending.resolve(value);
+    return true;
+  }
+
+  /** Reject one pending input request. */
+  cancelInput(requestId: string, reason: string): boolean {
+    const pending = this._pendingInputs.get(requestId);
+    if (!pending) {
+      return false;
+    }
+    this._pendingInputs.delete(requestId);
+    pending.reject(new Error(reason));
+    return true;
+  }
+
+  /** Reject all pending requests when execution or the runtime ends. */
+  cancelInputs(reason: string): void {
+    for (const requestId of this._pendingInputs.keys()) {
+      this.cancelInput(requestId, reason);
+    }
+  }
+
+  private _requestInput(prompt = '', password = false): Promise<string> {
+    if (typeof prompt !== 'string' || typeof password !== 'boolean') {
+      return Promise.reject(
+        new TypeError('Invalid input prompt or password flag')
+      );
+    }
+    const context = this._inputContext;
+    if (!context?.allowStdin || !context.parentMessageId) {
+      return Promise.reject(
+        new Error('Stdin is not allowed for this execution')
+      );
+    }
+    const parentMessageId = context.parentMessageId;
+    const requestId = crypto.randomUUID();
+    return new Promise<string>((resolve, reject) => {
+      this._pendingInputs.set(requestId, { resolve, reject });
+      try {
+        Promise.resolve(
+          this._onOutput({
+            type: 'input_request',
+            requestId,
+            parentMessageId,
+            content: { prompt, password }
+          })
+        ).catch(error => {
+          if (this._pendingInputs.delete(requestId)) {
+            reject(error);
+          }
+        });
       } catch (error) {
-        const normalized = normalizeError(error);
-        return this._emitError(executionCount, normalized, true);
+        this._pendingInputs.delete(requestId);
+        reject(error);
       }
     });
   }
@@ -458,7 +545,33 @@ export class JavaScriptRuntimeEvaluator {
     this._globalScope.Jupyter = {
       ...previousJupyter,
       comm: this._commManager,
-      widgets: this._widgetClasses ?? {}
+      widgets: this._widgetClasses ?? {},
+      input: (prompt?: string, password?: boolean) =>
+        this._requestInput(prompt, password),
+      widgetInput: async (
+        widget: Widget,
+        options: { fields: string[]; prompt?: string }
+      ) => {
+        if (
+          !(widget instanceof Widget) ||
+          this._commManager.getWidget(widget.commId) !== widget ||
+          !options ||
+          typeof options !== 'object' ||
+          !Array.isArray(options.fields)
+        ) {
+          throw new WidgetInputError('Invalid widget or widget input options');
+        }
+        const fields = [...options.fields];
+        const request = createWidgetInputRequest(
+          widget,
+          fields,
+          options.prompt === undefined ? 'Submit widget input' : options.prompt
+        );
+        const reply = await this._requestInput(request);
+        return decodeWidgetInputReply(reply, fields);
+      },
+      WidgetInputError,
+      WidgetInputCancelled
     };
   }
 
@@ -477,6 +590,15 @@ export class JavaScriptRuntimeEvaluator {
   private _onOutput: RuntimeOutputHandler;
   private _executor: JavaScriptExecutor;
   private _commManager: CommManager;
+  private _executionActive = false;
+  private _inputContext: {
+    parentMessageId?: string;
+    allowStdin: boolean;
+  } | null = null;
+  private _pendingInputs = new Map<
+    string,
+    { resolve: (value: string) => void; reject: (error: Error) => void }
+  >();
   private _widgetClasses: Record<string, unknown> | null = null;
   private _previousJupyter: any;
   private _previousDisplay: any;

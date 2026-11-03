@@ -97,6 +97,11 @@ export class Widget {
     return this._state[name];
   }
 
+  /** Whether a synchronized state field exists on this widget. */
+  has(name: string): boolean {
+    return Object.prototype.hasOwnProperty.call(this._state, name);
+  }
+
   /**
    * Set one or more state properties and sync to the frontend.
    */

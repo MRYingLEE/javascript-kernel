@@ -9,4 +9,5 @@ export * from './runtime_backends';
 export * from './runtime_evaluator';
 export * from './comm';
 export * from './widgets';
+export * from './widget_input';
 export * from './startup';

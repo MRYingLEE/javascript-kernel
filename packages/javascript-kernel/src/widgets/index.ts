@@ -16,6 +16,7 @@ export * from './widget_color';
 export * from './widget_box';
 export * from './widget_selectioncontainer';
 export * from './widget_link';
+export * from './anywidget';
 
 import type { CommManager } from '../comm';
 
@@ -76,6 +77,7 @@ import { ColorPicker } from './widget_color';
 import { Box, GridBox, HBox, VBox } from './widget_box';
 import { Accordion, Stack, Tab } from './widget_selectioncontainer';
 import { DirectionalLink, Link } from './widget_link';
+import { AnyWidget } from './anywidget';
 
 /**
  * All widget classes, keyed by class name.
@@ -136,7 +138,8 @@ export const widgetClasses: Record<string, typeof Widget> = {
   Tab,
   Stack,
   Link,
-  DirectionalLink
+  DirectionalLink,
+  AnyWidget
 };
 
 /**

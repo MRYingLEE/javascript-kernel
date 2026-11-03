@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import type { KernelMessage } from '@jupyterlab/services';
+import { KernelMessage } from '@jupyterlab/services';
 
 import { BaseKernel, type IKernel } from '@jupyterlite/services';
 
@@ -26,6 +26,7 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
   constructor(options: JavaScriptKernel.IOptions) {
     super(options);
     this._runtimeMode = options.runtime ?? 'iframe';
+    this._inputSend = options.sendMessage;
     this._executorFactory = options.executorFactory;
     this._startupExtensions = [...(options.startupExtensions ?? [])];
     this._backend = this.createBackend(this._runtimeMode);
@@ -40,6 +41,10 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
     }
 
     this._comms.clear();
+    this._pendingInputs.clear();
+    if (this._activeExecution) {
+      this._activeExecution.interrupted = true;
+    }
     this._backend.dispose();
     this._runtimeReadyContext = null;
     this._appliedStartupExtensions.clear();
@@ -101,12 +106,21 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
   async executeRequest(
     content: KernelMessage.IExecuteRequestMsg['content']
   ): Promise<KernelMessage.IExecuteReplyMsg['content']> {
+    const header = this.parentHeader;
+    const execution = header
+      ? { header, allowStdin: content.allow_stdin === true, interrupted: false }
+      : null;
+    this._activeExecution = execution;
     try {
       await this.ready;
+      if (execution?.interrupted) {
+        throw new Error('Execution interrupted');
+      }
       return await this._backend.execute(
         content.code,
         this.executionCount,
-        this.parentHeader?.msg_id
+        header?.msg_id,
+        content.allow_stdin
       );
     } catch (error) {
       const normalized = this.normalizeError(error);
@@ -127,7 +141,64 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
         evalue: normalized.message || '',
         traceback
       };
+    } finally {
+      if (this._activeExecution === execution) {
+        this._activeExecution = null;
+      }
+      for (const [id, input] of this._pendingInputs) {
+        if (input.executionId === header?.msg_id) {
+          this._pendingInputs.delete(id);
+        }
+      }
     }
+  }
+
+  /**
+   * Route stdin replies without replacing the active execute parent or
+   * publishing a premature idle status.
+   */
+  async handleMessage(msg: KernelMessage.IMessage): Promise<void> {
+    if (KernelMessage.isInputReplyMsg(msg)) {
+      const input = this._pendingInputs.get(msg.parent_header.msg_id);
+      if (
+        !input ||
+        msg.header.session !== input.session ||
+        msg.parent_header.session !== input.session
+      ) {
+        console.warn(
+          '[javascript-kernel] Ignoring unrelated or stale input reply.'
+        );
+        return;
+      }
+      this._pendingInputs.delete(msg.parent_header.msg_id);
+      try {
+        if (msg.content.status === 'ok') {
+          await this._backend.replyInput(input.requestId, msg.content.value);
+        } else {
+          await this._backend.cancelInput(
+            input.requestId,
+            'Input reply failed'
+          );
+        }
+      } catch (error) {
+        console.error(
+          '[javascript-kernel] Could not deliver input reply:',
+          error
+        );
+        await this._backend.cancelInputs('Input delivery failed');
+      }
+      return;
+    }
+    await super.handleMessage(msg);
+  }
+
+  /** Interrupt an active asynchronous input without waiting for the mutex. */
+  async interrupt(): Promise<void> {
+    if (this._activeExecution) {
+      this._activeExecution.interrupted = true;
+    }
+    this._pendingInputs.clear();
+    await this._backend.cancelInputs('Execution interrupted');
   }
 
   /**
@@ -380,7 +451,7 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
         this.stream(message.bundle, parentHeader);
         break;
       case 'input_request':
-        this.inputRequest(message.content, parentHeader);
+        this._sendInputRequest(message);
         break;
       case 'display_data':
         this.displayData(message.bundle, parentHeader);
@@ -430,6 +501,40 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
         break;
       default:
         break;
+    }
+  }
+
+  private _sendInputRequest(
+    message: Extract<RuntimeOutputMessage, { type: 'input_request' }>
+  ): void {
+    const execution = this._activeExecution;
+    if (
+      !execution ||
+      execution.interrupted ||
+      !execution.allowStdin ||
+      execution.header.msg_id !== message.parentMessageId
+    ) {
+      throw new Error('Input request does not belong to an active execution');
+    }
+    const request = KernelMessage.createMessage<KernelMessage.IInputRequestMsg>(
+      {
+        channel: 'stdin',
+        msgType: 'input_request',
+        session: execution.header.session,
+        parentHeader: execution.header,
+        content: message.content
+      }
+    );
+    this._pendingInputs.set(request.header.msg_id, {
+      requestId: message.requestId,
+      executionId: execution.header.msg_id,
+      session: execution.header.session
+    });
+    try {
+      this._inputSend(request);
+    } catch (error) {
+      this._pendingInputs.delete(request.header.msg_id);
+      throw error;
     }
   }
 
@@ -522,6 +627,16 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
   }
 
   private _unsupportedControlMessages = new Set<'input_reply'>();
+  private readonly _inputSend: IKernel.SendMessage;
+  private _activeExecution: {
+    header: KernelMessage.IHeader<KernelMessage.MessageType>;
+    allowStdin: boolean;
+    interrupted: boolean;
+  } | null = null;
+  private _pendingInputs = new Map<
+    string,
+    { requestId: string; executionId: string; session: string }
+  >();
   private _comms = new Map<string, { target_name: string }>();
   private _backend: IRuntimeBackend;
   private _executorFactory?: JavaScriptKernel.IExecutorFactory;

@@ -42,6 +42,47 @@ The extension currently registers two JavaScript kernelspecs:
 
 Pick either kernel from the notebook kernel selector in JupyterLite.
 
+### Experimental widget snapshots
+
+The development version exposes `await Jupyter.input(prompt, password)` and
+`Jupyter.widgets.AnyWidget`. Widget snapshots additionally require the
+experimental widget-input frontend bridge, a patched JupyterLab output-area
+seam, and the anywidget 0.11 frontend extension; they are not included in the
+published package. Without the bridge, the protocol marker appears as an
+ordinary input prompt.
+
+```javascript
+const widget = new Jupyter.widgets.AnyWidget({
+  _esm: `export default {
+    render({ model, el }) {
+      const button = document.createElement('button');
+      button.textContent = 'Choose 2';
+      button.onclick = () => {
+        model.set('value', 2);
+        model.save_changes();
+      };
+      el.appendChild(button);
+    }
+  }`,
+  value: 0
+});
+display(widget);
+const snapshot = await Jupyter.widgetInput(widget, {
+  fields: ['value'],
+  prompt: 'Confirm selection'
+});
+```
+
+`widgetInput` returns selected frontend state without changing kernel-side
+widget state. The frontend must commit pending edits before submission; comm
+messages can be delayed until execution finishes. Only request fields the
+caller is permitted to disclose. Cancel rejects with
+`Jupyter.WidgetInputCancelled`; malformed requests and frontend errors reject
+with `Jupyter.WidgetInputError`. The v1 protocol rejects widget references,
+binary data, unsafe integers, invalid Unicode and excessive nesting or size.
+Cancellation does not revert edits. Active interruption also requires a
+JupyterLite services build with the optional kernel interrupt hook.
+
 ### Kernel startup extensions
 
 Frontend extensions can register startup work that runs before user code in
