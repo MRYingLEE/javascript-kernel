@@ -83,6 +83,35 @@ binary data, unsafe integers, invalid Unicode and excessive nesting or size.
 Cancellation does not revert edits. Active interruption also requires a
 JupyterLite services build with the optional kernel interrupt hook.
 
+### Experimental A2UI form input
+
+With the same frontend bridge, `Jupyter.a2uiFormInput` (alias
+`Jupyter.a2ui_form_input`) shows an [A2UI](https://github.com/MRYingLEE/a2ui/tree/a2ui-form)
+form below the cell and resolves with its data:
+
+```javascript
+try {
+  const answer = await Jupyter.a2uiFormInput(
+    [
+      { name: 'name', required: true },
+      { name: 'age', type: 'number' },
+      { name: 'level', type: 'choice', options: ['low', 'high'] }
+    ],
+    { title: 'About you' }
+  );
+  console.log(answer); // { name: 'Ada', age: 36, level: ['high'] }
+} catch (e) {
+  if (!(e instanceof Jupyter.A2uiInputCancelled)) throw e;
+}
+```
+
+Number and slider fields resolve as numbers. Cancel (or Escape) rejects with
+`Jupyter.A2uiInputCancelled`; invalid forms and replies reject with
+`Jupyter.A2uiInputError`. `Jupyter.a2uiForm` builds the A2UI messages without
+showing them, and `Jupyter.a2uiInput` shows arbitrary A2UI v1.0 messages. The
+codec in `src/a2ui_input.ts` is generated from the common `@a2ui/form`
+package; update that package first when the protocol changes.
+
 ### Kernel startup extensions
 
 Frontend extensions can register startup work that runs before user code in

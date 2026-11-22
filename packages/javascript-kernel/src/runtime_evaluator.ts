@@ -14,6 +14,16 @@ import {
   createWidgetInputRequest,
   decodeWidgetInputReply
 } from './widget_input';
+import {
+  A2uiFormInputOptions,
+  A2uiInputCancelled,
+  A2uiInputError,
+  a2uiForm,
+  createA2uiFormInputRequest,
+  createA2uiInputRequest,
+  decodeA2uiFormInputReply,
+  decodeA2uiInputReply
+} from './a2ui_input';
 
 /**
  * Shared execution logic for iframe and worker runtime backends.
@@ -571,8 +581,64 @@ export class JavaScriptRuntimeEvaluator {
         return decodeWidgetInputReply(reply, fields);
       },
       WidgetInputError,
-      WidgetInputCancelled
+      WidgetInputCancelled,
+      a2uiInput: this._a2uiInput,
+      a2ui_input: this._a2uiInput,
+      a2uiForm,
+      a2ui_form: a2uiForm,
+      a2uiFormInput: this._a2uiFormInput,
+      a2ui_form_input: this._a2uiFormInput,
+      A2uiInputError,
+      A2uiInputCancelled
     };
+  }
+
+  /**
+   * Show A2UI v1.0 messages as a form; resolves with {action, context, data}.
+   */
+  private _a2uiInput = async (
+    messages: unknown,
+    options?: { prompt?: string; submit?: unknown; cancel?: unknown }
+  ) => {
+    const opts = this._a2uiOptions(options);
+    const copy = (names: unknown) =>
+      Array.isArray(names) ? [...names] : names;
+    const submit = opts.submit === undefined ? ['submit'] : copy(opts.submit);
+    const request = createA2uiInputRequest(messages as never, {
+      prompt: opts.prompt,
+      submit: submit as never,
+      cancel: copy(opts.cancel) as never
+    });
+    return decodeA2uiInputReply(
+      await this._requestInput(request),
+      submit as never
+    );
+  };
+
+  /**
+   * Show a simple form; resolves with its data, number fields as numbers.
+   */
+  private _a2uiFormInput = async (
+    fields: unknown,
+    options?: A2uiFormInputOptions
+  ) => {
+    const opts = this._a2uiOptions(options) as A2uiFormInputOptions;
+    const request = createA2uiFormInputRequest(fields as never, opts);
+    return decodeA2uiFormInputReply(
+      fields as never,
+      await this._requestInput(request),
+      opts
+    );
+  };
+
+  private _a2uiOptions(options: unknown): Record<string, any> {
+    if (options === undefined || options === null) {
+      return {};
+    }
+    if (typeof options !== 'object') {
+      throw new A2uiInputError('A2UI input options must be an object');
+    }
+    return options as Record<string, any>;
   }
 
   /**
