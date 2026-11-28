@@ -169,8 +169,11 @@ one. Do not call it once per text delta.
   `find`, `grep`, and `bash` tools. Pass its result as `customTools` to use
   them. Set `includeShell: false` to omit `bash`.
 - `includeJupyterCommands: true` adds `discover_commands` and
-  `execute_command`. They require the Pi Lite host command bridge and the
-  Jupyter AI command tools. The host asks before executing each command.
+  `execute_command`. They use the `jupyter-ai-command-tools` host bridge that
+  the JavaScript kernel extension registers
+  ([README](../javascript-kernel/README.md#jupyterlab-command-host)), and the
+  `jupyterlab_ai_commands` extension for the `jupyterlab-ai-commands:*`
+  commands. The host asks before executing each command.
 - These tools require the JavaScript kernel host-tools extension. Its host-call
   handler accesses Jupyter Contents under `/drive`; relative paths and paths
   outside `/drive` are normalized into that workspace, and attempts to escape
@@ -185,8 +188,10 @@ one. Do not call it once per text delta.
   output files under `/tmp/pi-*`. The empty resource loader discovers no
   extensions, skills, prompt templates, or `AGENTS.md`; host-backed `read`
   only makes files available when Pi already knows their paths.
-- Treat model and tool output as untrusted data. Render Markdown and plain
-  text; do not display model-produced HTML or SVG.
+- Treat model and tool output as untrusted data. The package returns Markdown
+  and plain text. The example notebook also displays `text/html` and
+  `image/svg+xml` bundles inline, which is accepted as technical debt; see
+  [Technical debt](#technical-debt).
 - Provider calls go directly from the browser. Providers or models that
   reject browser CORS, and Node-only paths such as Bedrock and OAuth login
   ([pi-ai browser notes](https://github.com/earendil-works/pi/blob/main/packages/ai/README.md#browser-usage)),
@@ -198,11 +203,30 @@ The JavaScript kernel exposes `JupyterKernelHost.call(hostId, method, args,
 signal)` inside iframe and worker runtimes. Startup extensions register
 handlers on the kernel host; the JavaScript kernel extension implements the
 `jupyter-host` handler with Jupyter Contents and JupyterLite terminal
-commands. The Pi package depends only on this narrow host-call interface, so
+commands. The same extension also implements the `jupyter-ai-command-tools`
+handler for JupyterLab command discovery and approval-gated execution. The Pi
+package depends only on this narrow host-call interface, so
 its tool definitions stay portable and approval/path policy stays in the
 JupyterLab host adapter. The same host provides a password dialog for
 credential entry; the value is returned to the kernel without being logged or
 persisted.
+
+## Technical debt
+
+- **Model-generated HTML is not sandboxed.** The example notebook's output
+  filter (`displayableMimeTypes` in
+  [the notebook](examples/pi-agent-tools-manual-test.ipynb))
+  includes `text/html`, so the chart example from
+  [jupyter-ai-pi-lite](https://github.com/jupyter-ai-contrib/jupyter-ai-pi-lite/blob/main/docs/screenshot.png)
+  renders inline. Inline HTML is inserted into the notebook page without a
+  sandbox, so any script in it runs with the notebook origin's privileges.
+  That includes calling `JupyterKernelHost.call` and the Jupyter REST API.
+  File and command actions still go through the host's approval dialogs, but
+  a prompt-injected model could use the page to trigger dialogs or read data
+  from the origin.
+- **Planned fix:** render HTML in a sandboxed `iframe` without
+  `allow-same-origin`, or remove `text/html` from `displayableMimeTypes`.
+  Until then, use the notebook only with trusted models and data.
 
 ## Status (2026-11-27)
 

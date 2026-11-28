@@ -69,7 +69,13 @@ describe('Pi tools manual-test notebook progress', () => {
           result: {
             content: [{ type: 'text', text: 'Kernel started.' }],
             details: {
-              mimeBundles: [{ 'text/markdown': 'Kernel is ready.' }]
+              mimeBundles: [
+                { 'text/markdown': 'Kernel is ready.' },
+                {
+                  'text/html': '<svg id="chart"></svg>',
+                  'image/svg+xml': '<svg></svg>'
+                }
+              ]
             }
           }
         });
@@ -105,5 +111,13 @@ describe('Pi tools manual-test notebook progress', () => {
         _toMime: expect.any(Function)
       })
     );
+    const chart = displayed.find(
+      value => typeof (value as { _toMime?: unknown })._toMime === 'function' &&
+        'text/html' in ((value as { _toMime: () => object })._toMime() as object)
+    ) as { _toMime: () => Record<string, string> } | undefined;
+    expect(chart?._toMime()).toEqual({
+      'text/html': '<svg id="chart"></svg>',
+      'image/svg+xml': '<svg></svg>'
+    });
   });
 });

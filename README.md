@@ -87,7 +87,8 @@ available. Writes and shell commands ask for approval in the JupyterLab host.
 Pass `createJupyterTools({ includeShell: false })` to omit the shell tool.
 To discover and run JupyterLab commands, opt in to
 `createJupyterTools({ includeJupyterCommands: true })`. This requires the Pi
-Lite command bridge and Jupyter AI command tools to be installed in the host.
+`jupyter-ai-command-tools` host bridge from the JavaScript kernel extension and
+the `jupyterlab_ai_commands` extension to be installed in the host.
 Command execution asks for approval. Command results retain their MIME bundles
 in `tool_execution_end.result.details.mimeBundles`; image results are also
 available as `ImageContent` in `result.content`.
@@ -106,12 +107,15 @@ Additional tools can be passed alongside these in `customTools`.
 - **Shell:** `bash` uses a fresh cockle shell for each call. It is unavailable
   unless JupyterLite's terminal extension provides cockle commands.
 - **Jupyter commands:** `discover_commands` and `execute_command` are opt-in
-  and require the Pi Lite host extension. `execute_command` asks for approval
+  and require the `jupyter-ai-command-tools` host bridge and the
+  `jupyterlab_ai_commands` extension. `execute_command` asks for approval
   before calling a JupyterLab command.
 - **Images:** they are passed through without resizing, because Pi's image
   library needs Node.
 - **Providers:** the provider must accept browser requests (CORS). Bedrock
   and OAuth login need Node.
+- **HTML output:** the example notebook displays model-generated `text/html`
+  without a sandbox. See [Technical debt](design.md#technical-debt).
 
 ## Development
 
