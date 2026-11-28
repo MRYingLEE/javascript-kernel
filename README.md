@@ -39,7 +39,7 @@ const { session } = await createAgentSession({
 try {
   await session.prompt("Explain closures in one paragraph");
   const text = session.getLastAssistantText();
-  display({ "text/markdown": text, "text/plain": text });
+  display({ _toMime: () => ({ "text/markdown": text, "text/plain": text }) });
 } finally {
   session.dispose();
 }
@@ -48,6 +48,10 @@ try {
 Get the key at run time, and never write it in notebook source. Everything
 after `createAgentSession()` is the upstream SDK: `subscribe()`, `abort()`,
 `steer()`, `followUp()`, and so on.
+
+The JavaScript kernel treats ordinary objects passed to `display()` as values
+and renders them as JSON. Wrap a raw MIME bundle in `_toMime()` to render its
+MIME types instead.
 
 ## Manual integration test
 

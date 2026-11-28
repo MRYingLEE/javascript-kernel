@@ -119,7 +119,7 @@ const unsubscribe = session.subscribe((event) => {
 try {
   await session.prompt("Summarize this project");
   const text = session.getLastAssistantText();
-  display({ "text/markdown": text, "text/plain": text });
+  display({ _toMime: () => ({ "text/markdown": text, "text/plain": text }) });
 } finally {
   unsubscribe();
   session.dispose();
@@ -152,7 +152,9 @@ above. Images appear only in tool results
 `ImageContent` `data`/`mimeType` to `display()` from its `subscribe`
 callback. When the optional Jupyter command tools are enabled, their
 `tool_execution_end.result.details.mimeBundles` contain the full Jupyter
-outputs; a caller can pass those bundles to `display()` as well.
+outputs; a caller can pass those bundles to `display({ _toMime: () => bundle })`
+as well. Passing a MIME bundle as an ordinary object to `display()` renders it
+as JSON.
 
 `display()` creates a new output each time it is called and cannot update
 one. Do not call it once per text delta.
