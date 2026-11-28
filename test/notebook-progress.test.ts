@@ -1,0 +1,109 @@
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+
+describe('Pi tools manual-test notebook progress', () => {
+  it('renders tool calls in a live, updating HTML widget', async () => {
+    const notebookPath = fileURLToPath(
+      new URL('../examples/pi-agent-tools-manual-test.ipynb', import.meta.url)
+    );
+    const notebook = JSON.parse(await readFile(notebookPath, 'utf8'));
+    const cell = notebook.cells.find(
+      (candidate: { cell_type: string; source: string | string[] }) =>
+        candidate.cell_type === 'code' &&
+        (Array.isArray(candidate.source)
+          ? candidate.source.join('')
+          : candidate.source
+        ).includes(
+          "Plot the sine and cosine functions."
+        )
+    );
+    expect(cell).toBeDefined();
+
+    const widgetValues: string[] = [];
+    const displayed: unknown[] = [];
+    const logs: unknown[][] = [];
+    class HTMLWidget {
+      private _value = '';
+
+      constructor(options: { value: string }) {
+        this.value = options.value;
+      }
+
+      set value(value: string) {
+        this._value = value;
+        widgetValues.push(value);
+      }
+
+      get value(): string {
+        return this._value;
+      }
+    }
+
+    let onEvent:
+      | ((event: Record<string, unknown>) => void)
+      | undefined;
+    const session = {
+      subscribe(callback: typeof onEvent) {
+        onEvent = callback;
+        return () => {
+          onEvent = undefined;
+        };
+      },
+      getToolDefinition: () => ({ label: 'Execute Command' }),
+      async prompt() {
+        expect(displayed.some(value => value instanceof HTMLWidget)).toBe(true);
+        onEvent?.({
+          type: 'tool_execution_start',
+          toolCallId: 'call-1',
+          toolName: 'execute_command',
+          args: { commandId: 'jupyterlab-ai-commands:start-kernel' }
+        });
+        expect(widgetValues.at(-1)).toContain('in progress');
+        onEvent?.({
+          type: 'tool_execution_end',
+          toolCallId: 'call-1',
+          toolName: 'execute_command',
+          isError: false,
+          result: {
+            content: [{ type: 'text', text: 'Kernel started.' }],
+            details: {
+              mimeBundles: [{ 'text/markdown': 'Kernel is ready.' }]
+            }
+          }
+        });
+      },
+      getLastAssistantText: () => 'The plot is ready.'
+    };
+
+    await runInNewContext(
+      `(async () => { ${
+        Array.isArray(cell.source) ? cell.source.join('') : cell.source
+      } })()`,
+      {
+        Jupyter: { widgets: { HTML: HTMLWidget } },
+        piSession: session,
+        display: (value: unknown) => displayed.push(value),
+        console: { log: (...args: unknown[]) => logs.push(args) }
+      }
+    );
+
+    const widget = displayed.find(value => value instanceof HTMLWidget) as
+      | HTMLWidget
+      | undefined;
+    expect(widget).toBeDefined();
+    expect(widgetValues.at(-1)).toContain('completed');
+    expect(widgetValues.at(-1)).toContain('Execute Command');
+    expect(widgetValues.at(-1)).toContain('Kernel started.');
+    expect(widgetValues.some(value => String(value).includes('in progress'))).toBe(
+      true
+    );
+    expect(logs.flat().join(' ')).not.toContain('Starting tool:');
+    expect(displayed).toContainEqual(
+      expect.objectContaining({
+        _toMime: expect.any(Function)
+      })
+    );
+  });
+});
