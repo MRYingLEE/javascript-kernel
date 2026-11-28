@@ -84,12 +84,29 @@ export type RuntimeOutputCallback = (
 ) => void | Promise<void>;
 
 /**
+ * Host calls made by code running in the iframe or worker runtime.
+ */
+export type RuntimeHostCall = (
+  requestId: string,
+  hostId: string,
+  method: string,
+  args: unknown
+) => Promise<unknown>;
+
+/**
+ * Cancels a host call previously started by the runtime.
+ */
+export type RuntimeHostCallCancel = (requestId: string) => void;
+
+/**
  * Runtime API exposed from iframe and worker contexts over Comlink.
  */
 export interface IRemoteRuntimeApi {
   initialize(
     options: IWorkerKernel.IOptions,
-    onOutput: RuntimeOutputCallback
+    onOutput: RuntimeOutputCallback,
+    onHostCall: RuntimeHostCall,
+    onHostCallCancel: RuntimeHostCallCancel
   ): Promise<void>;
   execute(
     code: string,

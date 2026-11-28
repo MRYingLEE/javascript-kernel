@@ -15,7 +15,9 @@ import type {
   IRemoteRuntimeApi,
   RuntimeOutputCallback,
   RuntimeOutputHandler,
-  RuntimeOutputMessage
+  RuntimeOutputMessage,
+  RuntimeHostCall,
+  RuntimeHostCallCancel
 } from './runtime_protocol';
 
 /**
@@ -23,6 +25,8 @@ import type {
  */
 export interface IRuntimeBackendOptions {
   onOutput: RuntimeOutputHandler;
+  onHostCall?: RuntimeHostCall;
+  onHostCallCancel?: RuntimeHostCallCancel;
   baseUrl?: string;
 }
 
@@ -347,7 +351,12 @@ export class IFrameRuntimeBackend extends AbstractRuntimeBackend {
           {
             baseUrl: resolveBaseUrl(this._options.baseUrl)
           },
-          activeOutputProxy
+          activeOutputProxy,
+          Comlink.proxy(
+            this._options.onHostCall ??
+              (() => Promise.reject(new Error('Host calls are unavailable')))
+          ),
+          Comlink.proxy(this._options.onHostCallCancel ?? (() => {}))
         ),
         IFrameRuntimeBackend.STARTUP_TIMEOUT_MS,
         'IFrame runtime failed to initialize'
@@ -514,7 +523,12 @@ export class WorkerRuntimeBackend extends AbstractRuntimeBackend {
           {
             baseUrl: resolveBaseUrl(this._options.baseUrl)
           },
-          outputProxy
+          outputProxy,
+          Comlink.proxy(
+            this._options.onHostCall ??
+              (() => Promise.reject(new Error('Host calls are unavailable')))
+          ),
+          Comlink.proxy(this._options.onHostCallCancel ?? (() => {}))
         ),
         WorkerRuntimeBackend.STARTUP_TIMEOUT_MS,
         'Worker runtime failed to initialize'
