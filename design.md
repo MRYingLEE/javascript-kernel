@@ -139,7 +139,8 @@ documented semantics:
 Set credentials before `createAgentSession()`, in the same order as Pi's
 full-control example. The factory chooses the initial model only from
 providers that already have credentials. Get the API key at run time, for
-example from a kernel input prompt; never write it in notebook source.
+example through the JupyterLab host's password dialog; never write it in
+notebook source.
 
 ## Output
 
@@ -192,7 +193,9 @@ handlers on the kernel host; the JavaScript kernel extension implements the
 `jupyter-host` handler with Jupyter Contents and JupyterLite terminal
 commands. The Pi package depends only on this narrow host-call interface, so
 its tool definitions stay portable and approval/path policy stays in the
-JupyterLab host adapter.
+JupyterLab host adapter. The same host provides a password dialog for
+credential entry; the value is returned to the kernel without being logged or
+persisted.
 
 ## Status (2026-11-27)
 

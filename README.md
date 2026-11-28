@@ -57,7 +57,9 @@ It loads the locally built package from
 `/files/pi-coding-agent/dist/index.js`, so copy `dist/index.js` into that
 location in the JupyterLite site's contents before building the site. The
 notebook covers the host bridge, credentials, conversation state, file tools,
-shell approval, cancellation, and session cleanup.
+shell approval, cancellation, and session cleanup. It requests the API key
+through the host's password dialog; the key is never entered into notebook
+source.
 
 ## Defaults
 
