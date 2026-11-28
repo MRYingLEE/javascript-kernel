@@ -24,7 +24,12 @@ describe('Pi tools manual-test notebook progress', () => {
     const widgetValues: string[] = [];
     const displayed: unknown[] = [];
     const logs: unknown[][] = [];
+    const widgetView = (value: unknown) =>
+      (value as { _toMime?: () => Record<string, unknown> })._toMime?.()[
+        'application/vnd.jupyter.widget-view+json'
+      ];
     class HTMLWidget {
+      readonly commId = 'widget-1';
       private _value = '';
 
       constructor(options: { value: string }) {
@@ -53,7 +58,9 @@ describe('Pi tools manual-test notebook progress', () => {
       },
       getToolDefinition: () => ({ label: 'Execute Command' }),
       async prompt() {
-        expect(displayed.some(value => value instanceof HTMLWidget)).toBe(true);
+        expect(
+          displayed.some(value => widgetView(value) !== undefined)
+        ).toBe(true);
         onEvent?.({
           type: 'tool_execution_start',
           toolCallId: 'call-1',
@@ -95,10 +102,9 @@ describe('Pi tools manual-test notebook progress', () => {
       }
     );
 
-    const widget = displayed.find(value => value instanceof HTMLWidget) as
-      | HTMLWidget
-      | undefined;
-    expect(widget).toBeDefined();
+    expect(displayed.map(widgetView).filter(Boolean)).toEqual([
+      { version_major: 2, version_minor: 0, model_id: 'widget-1' }
+    ]);
     expect(widgetValues.at(-1)).toContain('completed');
     expect(widgetValues.at(-1)).toContain('Execute Command');
     expect(widgetValues.at(-1)).toContain('Kernel started.');
