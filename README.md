@@ -22,24 +22,24 @@ import {
   createJupyterTools,
   defineTool,
   InMemoryCredentialStore,
-  ModelRuntime
-} from '@jupyterlite/pi-coding-agent';
+  ModelRuntime,
+} from "@jupyterlite/pi-coding-agent";
 
 // Set credentials first: Pi picks the initial model from providers with a key.
 const modelRuntime = await ModelRuntime.create({
   credentials: new InMemoryCredentialStore(),
-  modelsPath: null
+  modelsPath: null,
 });
-await modelRuntime.setRuntimeApiKey('anthropic', apiKey);
+await modelRuntime.setRuntimeApiKey("anthropic", apiKey);
 
 const { session } = await createAgentSession({
   modelRuntime,
-  customTools: createJupyterTools()
+  customTools: createJupyterTools(),
 });
 try {
-  await session.prompt('Explain closures in one paragraph');
+  await session.prompt("Explain closures in one paragraph");
   const text = session.getLastAssistantText();
-  display({ 'text/markdown': text, 'text/plain': text });
+  display({ "text/markdown": text, "text/plain": text });
 } finally {
   session.dispose();
 }
@@ -65,21 +65,27 @@ source.
 
 When an option is omitted, `createAgentSession()` uses:
 
-| Option | Default |
-|---|---|
-| `cwd` | `"/"` |
-| `agentDir` | `"/.pi/agent"` |
-| `modelRuntime` | `ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null })` |
-| `settingsManager` | `SettingsManager.inMemory()` |
-| `sessionManager` | `SessionManager.inMemory(cwd)` |
-| `resourceLoader` | No extensions, skills, prompt templates, or context files; Pi's default system prompt |
-| `noTools` | `"builtin"`, unless `tools` or `noTools` is given |
+| Option            | Default                                                                                 |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| `cwd`             | `"/"`                                                                                   |
+| `agentDir`        | `"/.pi/agent"`                                                                          |
+| `modelRuntime`    | `ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null })` |
+| `settingsManager` | `SettingsManager.inMemory()`                                                            |
+| `sessionManager`  | `SessionManager.inMemory(cwd)`                                                          |
+| `resourceLoader`  | No extensions, skills, prompt templates, or context files; Pi's default system prompt   |
+| `noTools`         | `"builtin"`, unless `tools` or `noTools` is given                                       |
 
 Pi's built-in `read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash` tool
 definitions are available through `createJupyterTools()`. File tools use the
 JupyterLab file browser, and `bash` uses JupyterLite's cockle shell when
 available. Writes and shell commands ask for approval in the JupyterLab host.
 Pass `createJupyterTools({ includeShell: false })` to omit the shell tool.
+To discover and run JupyterLab commands, opt in to
+`createJupyterTools({ includeJupyterCommands: true })`. This requires the Pi
+Lite command bridge and Jupyter AI command tools to be installed in the host.
+Command execution asks for approval. Command results retain their MIME bundles
+in `tool_execution_end.result.details.mimeBundles`; image results are also
+available as `ImageContent` in `result.content`.
 
 The JavaScript kernel host-tools extension must be enabled for these tools.
 Only pass `createJupyterTools()` when running inside that JavaScript kernel;
@@ -94,6 +100,9 @@ Additional tools can be passed alongside these in `customTools`.
   File-based extensions and skills are not loaded by default.
 - **Shell:** `bash` uses a fresh cockle shell for each call. It is unavailable
   unless JupyterLite's terminal extension provides cockle commands.
+- **Jupyter commands:** `discover_commands` and `execute_command` are opt-in
+  and require the Pi Lite host extension. `execute_command` asks for approval
+  before calling a JupyterLab command.
 - **Images:** they are passed through without resizing, because Pi's image
   library needs Node.
 - **Providers:** the provider must accept browser requests (CORS). Bedrock

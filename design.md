@@ -71,15 +71,15 @@ reimplementing them.
 The options and return shape are upstream's `CreateAgentSessionOptions` and
 `{ session, ... }`. The package changes only defaults for omitted options:
 
-| Option | Pi default | Package default |
-|---|---|---|
-| `cwd` | `process.cwd()` | `"/"` (a label for paths and session grouping; not a filesystem) |
-| `agentDir` | `~/.pi/agent` | `"/.pi/agent"` (never read) |
-| `modelRuntime` | `ModelRuntime.create()` with `auth.json`/`models.json` | `ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null })` (no credentials, so Pi reports that no models are available) |
-| `settingsManager` | `SettingsManager.create(cwd, agentDir)` | `SettingsManager.inMemory()` |
-| `sessionManager` | `SessionManager.create(cwd)` (files) | `SessionManager.inMemory(cwd)` |
-| `resourceLoader` | `DefaultResourceLoader` (filesystem discovery) | the empty loader from Pi's full-control example; no system-prompt override, so Pi keeps its default |
-| `noTools` | unset (`read`, `bash`, `edit`, `write`) | `"builtin"`, which keeps `customTools` |
+| Option            | Pi default                                             | Package default                                                                                                                                      |
+| ----------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cwd`             | `process.cwd()`                                        | `"/"` (a label for paths and session grouping; not a filesystem)                                                                                     |
+| `agentDir`        | `~/.pi/agent`                                          | `"/.pi/agent"` (never read)                                                                                                                          |
+| `modelRuntime`    | `ModelRuntime.create()` with `auth.json`/`models.json` | `ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null })` (no credentials, so Pi reports that no models are available) |
+| `settingsManager` | `SettingsManager.create(cwd, agentDir)`                | `SettingsManager.inMemory()`                                                                                                                         |
+| `sessionManager`  | `SessionManager.create(cwd)` (files)                   | `SessionManager.inMemory(cwd)`                                                                                                                       |
+| `resourceLoader`  | `DefaultResourceLoader` (filesystem discovery)         | the empty loader from Pi's full-control example; no system-prompt override, so Pi keeps its default                                                  |
+| `noTools`         | unset (`read`, `bash`, `edit`, `write`)                | `"builtin"`, which keeps `customTools`                                                                                                               |
 
 Any option the caller supplies wins. The `noTools` default applies only when
 the caller supplies neither `tools` nor `noTools`. A caller who opts back
@@ -93,33 +93,33 @@ import {
   createAgentSession,
   defineTool,
   InMemoryCredentialStore,
-  ModelRuntime
-} from '@jupyterlite/pi-coding-agent';
+  ModelRuntime,
+} from "@jupyterlite/pi-coding-agent";
 
 const modelRuntime = await ModelRuntime.create({
   credentials: new InMemoryCredentialStore(),
-  modelsPath: null
+  modelsPath: null,
 });
-await modelRuntime.setRuntimeApiKey('anthropic', apiKey);
+await modelRuntime.setRuntimeApiKey("anthropic", apiKey);
 
 const { session } = await createAgentSession({
   modelRuntime,
-  customTools: [myTool]
+  customTools: [myTool],
 });
 
-const unsubscribe = session.subscribe(event => {
+const unsubscribe = session.subscribe((event) => {
   if (
-    event.type === 'message_update' &&
-    event.assistantMessageEvent.type === 'text_delta'
+    event.type === "message_update" &&
+    event.assistantMessageEvent.type === "text_delta"
   ) {
     // Optional live progress, for example console.log(event.assistantMessageEvent.delta).
   }
 });
 
 try {
-  await session.prompt('Summarize this project');
+  await session.prompt("Summarize this project");
   const text = session.getLastAssistantText();
-  display({ 'text/markdown': text, 'text/plain': text });
+  display({ "text/markdown": text, "text/plain": text });
 } finally {
   unsubscribe();
   session.dispose();
@@ -150,7 +150,9 @@ the final answer is `getLastAssistantText()` rendered as Markdown, as shown
 above. Images appear only in tool results
 (`tool_execution_end.result.content`). A caller who wants them can pass the
 `ImageContent` `data`/`mimeType` to `display()` from its `subscribe`
-callback. Add a helper only after two real callers need one.
+callback. When the optional Jupyter command tools are enabled, their
+`tool_execution_end.result.details.mimeBundles` contain the full Jupyter
+outputs; a caller can pass those bundles to `display()` as well.
 
 `display()` creates a new output each time it is called and cannot update
 one. Do not call it once per text delta.
@@ -164,6 +166,9 @@ one. Do not call it once per text delta.
 - `createJupyterTools()` supplies Pi-compatible `read`, `write`, `edit`, `ls`,
   `find`, `grep`, and `bash` tools. Pass its result as `customTools` to use
   them. Set `includeShell: false` to omit `bash`.
+- `includeJupyterCommands: true` adds `discover_commands` and
+  `execute_command`. They require the Pi Lite host command bridge and the
+  Jupyter AI command tools. The host asks before executing each command.
 - These tools require the JavaScript kernel host-tools extension. Its host-call
   handler accesses Jupyter Contents under `/drive`; relative paths and paths
   outside `/drive` are normalized into that workspace, and attempts to escape
