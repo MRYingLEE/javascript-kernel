@@ -8,18 +8,21 @@ JavaScript kernel. It is a drop-in for the upstream package, not a new API:
 
 - It re-exports the upstream public API unchanged, so code that works with
   the Pi SDK works here after swapping the import specifier. The one
-  addition is `pi-ai`'s `InMemoryCredentialStore`, re-exported under its Pi
+  addition of `pi-ai`'s `InMemoryCredentialStore`, re-exported under its Pi
   name because a browser has no `auth.json` and coding-agent does not export
-  it.
-- Only `createAgentSession()` changes. When the caller omits an option, it
-  fills that option with the in-memory service Pi uses in its own
+  it. `createJupyterTools()` is another opt-in addition that adapts Pi's
+  built-in tool definitions to the JavaScript kernel host.
+- Among upstream exports, only `createAgentSession()` changes. When the
+  caller omits an option, it fills that option with the in-memory service Pi
+  uses in its own
   [full-control example](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/sdk/12-full-control.ts),
   instead of a file-backed or Node-only default.
 - It ships as one self-contained ESM file with Node built-ins shimmed, so the
   kernel can import it.
 
-The package adds no wrapper classes, no `call()` API, no display helpers, and
-no built-in tools of its own.
+The package adds no wrapper classes, no `call()` API, or display helpers. Its
+tool factory adapts Pi's existing built-in definitions rather than
+reimplementing them.
 
 ## Constraints
 
@@ -49,7 +52,8 @@ no built-in tools of its own.
   dist/index.js   self-contained ESM (pi-coding-agent + pi-ai + shims)
   dist/index.d.ts re-exported upstream types
   src/index.ts    export * from upstream; override createAgentSession;
-                  re-export InMemoryCredentialStore from pi-ai
+                  re-export InMemoryCredentialStore and createJupyterTools
+  src/jupyter-tools.ts  adapt Pi's tools to the kernel host-call seam
   src/shims/      Node built-in shims (subset of Pi Lite's)
 ```
 
@@ -59,8 +63,8 @@ no built-in tools of its own.
   needs private `dist/` deep imports because it reproduces the CLI host. This
   package uses only public exports. If a public export cannot be bundled,
   shim the Node module it uses, not the Pi module.
-- `src/index.ts` is the whole implementation surface: two re-exports and one
-  function of roughly 30 lines.
+- `src/index.ts` is the public entrypoint; the session defaults and Jupyter
+  tool adapters live behind their respective factory functions.
 
 ## `createAgentSession()` defaults
 
@@ -154,14 +158,25 @@ one. Do not call it once per text delta.
 
 - The default `noTools: "builtin"` disables Pi's `read`, `bash`, `edit`, and
   `write`. Only the caller's `customTools` (Pi `ToolDefinition`s, usually
-  built with `defineTool`) are available.
-- A tool that changes state enforces its own approval inside `execute`. The
-  package provides no approval policy.
-- `cwd` is not a sandbox. A tool that touches a workspace resolves and checks
-  paths itself.
-- The empty resource loader loads no extensions, skills, prompt templates, or
-  `AGENTS.md`. Pi skills only advertise a `SKILL.md` path, which the model
-  then loads with a `read` tool, so skills wait until a read tool exists.
+  built with `defineTool`) are available unless the caller explicitly opts in
+  to other tools.
+- `createJupyterTools()` supplies Pi-compatible `read`, `write`, `edit`, `ls`,
+  `find`, `grep`, and `bash` tools. Pass its result as `customTools` to use
+  them. Set `includeShell: false` to omit `bash`.
+- These tools require the JavaScript kernel host-tools extension. Its host-call
+  handler accesses Jupyter Contents under `/drive`; relative paths and paths
+  outside `/drive` are normalized into that workspace, and attempts to escape
+  it are rejected. The Pi credential path is not exposed.
+- The host asks for approval before each file write/edit and shell command.
+  Shell execution uses JupyterLite's cockle terminal and is unavailable if its
+  terminal commands are not registered. Reads and searches do not require
+  approval.
+- `cwd` is not a sandbox. The host enforces workspace confinement independently
+  of the Pi tool wrappers.
+- Pi's bundled filesystem remains read-only except for bounded temporary
+  output files under `/tmp/pi-*`. The empty resource loader discovers no
+  extensions, skills, prompt templates, or `AGENTS.md`; host-backed `read`
+  only makes files available when Pi already knows their paths.
 - Treat model and tool output as untrusted data. Render Markdown and plain
   text; do not display model-produced HTML or SVG.
 - Provider calls go directly from the browser. Providers or models that
@@ -169,26 +184,19 @@ one. Do not call it once per text delta.
   ([pi-ai browser notes](https://github.com/earendil-works/pi/blob/main/packages/ai/README.md#browser-usage)),
   must surface as `prompt()` errors.
 
-## Implementation sequence
+## Host integration seam
 
-1. **Spike (blocking):** bundle the upstream public exports into one ESM file
-   using the Pi Lite shims. In the iframe kernel, import it through the
-   jsDelivr `+esm` URL, create a session with the defaults above, and complete
-   one prompt against one provider. Record the bundle size.
-2. Write `src/index.ts`: `export *` plus the `createAgentSession` override.
-   Add a test that each omitted option receives its package default and that
-   supplied options pass through unchanged.
-3. Run the same smoke test in worker mode. Claim worker support only if it
-   passes without DOM globals.
-4. Add one notebook example: prompt, stream text through `subscribe`, `abort`,
-   and one `defineTool` tool that asks for approval before acting.
-5. Later, and only on demand: a host-backed `read` tool (which enables
-   skills), persistent sessions, or a kernel display-update seam for live
-   output.
+The JavaScript kernel exposes `JupyterKernelHost.call(hostId, method, args,
+signal)` inside iframe and worker runtimes. Startup extensions register
+handlers on the kernel host; the JavaScript kernel extension implements the
+`jupyter-host` handler with Jupyter Contents and JupyterLite terminal
+commands. The Pi package depends only on this narrow host-call interface, so
+its tool definitions stay portable and approval/path policy stays in the
+JupyterLab host adapter.
 
 ## Status (2026-11-27)
 
-Steps 1–3 are done against Pi 1.6.1.
+The package and host-backed tools are implemented against Pi 1.6.1.
 
 - **Bundle:** `build.mjs` (esbuild) produces `dist/index.js`, 5.2 MB
   (1.25 MB gzipped), with no remaining static imports. A generated
@@ -208,6 +216,18 @@ Steps 1–3 are done against Pi 1.6.1.
   - `agent_settled` is emitted;
   - `abort()` ends a request that never answers;
   - missing credentials reject `prompt()`.
+- **Host tools:** `createJupyterTools()` adapts Pi's built-in tool definitions
+  to the JavaScript kernel host-call seam. It provides file read/write/edit,
+  listing, find, grep, and optional cockle-backed bash. The JupyterLab
+  extension confines paths to `/drive` and prompts before writes and shell
+  execution.
+- **Filesystem:** ordinary writes still raise `EROFS`; Pi temporary output
+  files under `/tmp/pi-*` are supported up to 16 MiB for the bash output
+  accumulator.
+- **Validation:** package build, unit tests, browser smoke tests, kernel tests,
+  the extension TypeScript build, and the JupyterLab extension bundle pass.
+  The labextension bundle was built with `jupyter-builder` 1.3.1 in an
+  isolated Python environment.
 - **Known noise:** `pi-ai` checks for files with an `import()` the bundler
   cannot follow. In the browser that import fails inside a `try`/`catch`, and
   the browser logs one console error.

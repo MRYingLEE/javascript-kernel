@@ -9,6 +9,8 @@ import {
   SessionManager,
   SettingsManager
 } from '@earendil-works/pi-coding-agent';
+export { createJupyterTools } from './jupyter-tools';
+export type { IJupyterToolsOptions } from './jupyter-tools';
 
 export * from '@earendil-works/pi-coding-agent';
 export { InMemoryCredentialStore } from '@earendil-works/pi-ai';

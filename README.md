@@ -19,6 +19,7 @@ See [design.md](design.md) for the rationale.
 ```javascript
 import {
   createAgentSession,
+  createJupyterTools,
   defineTool,
   InMemoryCredentialStore,
   ModelRuntime
@@ -31,7 +32,10 @@ const modelRuntime = await ModelRuntime.create({
 });
 await modelRuntime.setRuntimeApiKey('anthropic', apiKey);
 
-const { session } = await createAgentSession({ modelRuntime });
+const { session } = await createAgentSession({
+  modelRuntime,
+  customTools: createJupyterTools()
+});
 try {
   await session.prompt('Explain closures in one paragraph');
   const text = session.getLastAssistantText();
@@ -44,6 +48,16 @@ try {
 Get the key at run time, and never write it in notebook source. Everything
 after `createAgentSession()` is the upstream SDK: `subscribe()`, `abort()`,
 `steer()`, `followUp()`, and so on.
+
+## Manual integration test
+
+Open [the Pi tools test notebook](examples/pi-agent-tools-manual-test.ipynb)
+in JupyterLite with the JavaScript kernel and host-tools extension enabled.
+It loads the locally built package from
+`/files/pi-coding-agent/dist/index.js`, so copy `dist/index.js` into that
+location in the JupyterLite site's contents before building the site. The
+notebook covers the host bridge, credentials, conversation state, file tools,
+shell approval, cancellation, and session cleanup.
 
 ## Defaults
 
@@ -59,14 +73,25 @@ When an option is omitted, `createAgentSession()` uses:
 | `resourceLoader` | No extensions, skills, prompt templates, or context files; Pi's default system prompt |
 | `noTools` | `"builtin"`, unless `tools` or `noTools` is given |
 
-Only the tools you pass in `customTools` are active, usually built with
-`defineTool`. A tool that changes state must ask for approval itself.
+Pi's built-in `read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash` tool
+definitions are available through `createJupyterTools()`. File tools use the
+JupyterLab file browser, and `bash` uses JupyterLite's cockle shell when
+available. Writes and shell commands ask for approval in the JupyterLab host.
+Pass `createJupyterTools({ includeShell: false })` to omit the shell tool.
+
+The JavaScript kernel host-tools extension must be enabled for these tools.
+Only pass `createJupyterTools()` when running inside that JavaScript kernel;
+Node and other browser runtimes have no JupyterLab file or shell host.
+Additional tools can be passed alongside these in `customTools`.
 
 ## Limitations
 
-- **Filesystem:** the file system is read-only and contains only Pi's
-  `package.json`. Pi's `read`, `bash`, `edit`, and `write` tools,
-  file-based extensions, and skills do not work.
+- **Filesystem:** Pi's Node filesystem shim contains Pi's package files and
+  bounded temporary output files. The Jupyter tools access files under the
+  JupyterLab file browser's `/drive`; `/.pi/agent/auth.json` is not exposed.
+  File-based extensions and skills are not loaded by default.
+- **Shell:** `bash` uses a fresh cockle shell for each call. It is unavailable
+  unless JupyterLite's terminal extension provides cockle commands.
 - **Images:** they are passed through without resizing, because Pi's image
   library needs Node.
 - **Providers:** the provider must accept browser requests (CORS). Bedrock
