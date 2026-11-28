@@ -20,6 +20,7 @@ import {
 import type { RuntimeMode } from '@jupyterlite/javascript-kernel';
 
 import hostTools from './host_bridge';
+import commandTools from './command_bridge';
 import jsLogo32 from '../style/icons/logo-32x32.png';
 
 import jsLogo64 from '../style/icons/logo-64x64.png';
@@ -207,6 +208,12 @@ const kernelWorker: JupyterFrontEndPlugin<void> = {
 const plugins: Array<
   | JupyterFrontEndPlugin<IJavaScriptKernelStartupRegistry>
   | JupyterFrontEndPlugin<void>
-> = [startupExtensionsRegistry, kernelIFrame, kernelWorker, hostTools];
+> = [
+  startupExtensionsRegistry,
+  kernelIFrame,
+  kernelWorker,
+  hostTools,
+  commandTools
+];
 
 export default plugins;
