@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { Dialog, showDialog } from '@jupyterlab/apputils';
+import { Dialog, InputDialog, showDialog } from '@jupyterlab/apputils';
 import type {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
@@ -78,6 +78,24 @@ async function dispatchHostCall(
       return fileList(contents, filePath(input.path));
     case 'file.read':
       return fileRead(contents, filePath(input.path));
+    case 'credential.prompt': {
+      const provider = requiredString(input.provider, 'provider');
+      const result = await InputDialog.getPassword({
+        title: `Enter ${provider} API key`,
+        label: `${provider} API key`,
+        okLabel: 'Use API key',
+        required: true
+      });
+      if (!result.button.accept) {
+        throw new Error('Credential entry was cancelled');
+      }
+      const credential =
+        typeof result.value === 'string' ? result.value.trim() : '';
+      if (!credential) {
+        throw new Error('Credential cannot be empty');
+      }
+      return credential;
+    }
     case 'file.write': {
       const path = filePath(input.path);
       const content = requiredString(input.content, 'content');
