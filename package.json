@@ -2,7 +2,7 @@
   "name": "@jupyterlite/pi-coding-agent",
   "version": "0.1.0",
   "description": "Browser build of the Pi coding agent SDK for the JupyterLite JavaScript kernel",
-  "license": "BSD-3-Clause",
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

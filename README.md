@@ -130,3 +130,9 @@ npm run test:browser   # headless Chrome, page and worker, mocked Anthropic API
 you update Pi, change both pinned versions, rebuild, and run both test
 suites. A failure while the module loads usually means a new Node API needs
 a shim.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE). Third-party notices
+for bundled dependencies are included in `licenses/` and in the generated
+`dist/THIRD-PARTY-LICENSES.txt`.
