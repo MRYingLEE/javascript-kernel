@@ -133,6 +133,6 @@ a shim.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE). Third-party notices
-for bundled dependencies are included in `licenses/` and in the generated
-`dist/THIRD-PARTY-LICENSES.txt`.
+This project is licensed under the [Apache License 2.0](LICENSE). Third-party
+notices for bundled dependencies are included in `licenses/` and in the
+generated `dist/THIRD-PARTY-LICENSES.txt`.
