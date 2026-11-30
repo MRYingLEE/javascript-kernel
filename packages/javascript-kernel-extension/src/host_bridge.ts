@@ -112,7 +112,12 @@ async function dispatchHostCall(
             content: JSON.parse(content)
           }
         : { type: 'file' as const, format: 'text' as const, content };
-      await contents.save(contentsPath(path), model);
+      const target = contentsPath(path);
+      await contents.save(target, model);
+      const saved = await contents.get(target, { content: false }).catch(() => null);
+      if (!saved || saved.type === 'directory') {
+        throw new Error(`File was not written: ${path}`);
+      }
       return { written: true };
     }
     case 'shell.exec': {
@@ -222,6 +227,10 @@ async function ensureParentDirectories(
         throw error;
       }
       await contents.save(path, { type: 'directory' });
+      const created = await contents.get(path, { content: false }).catch(() => null);
+      if (created?.type !== 'directory') {
+        throw new Error(`Could not create directory: /drive/${path}`);
+      }
     }
   }
 }
