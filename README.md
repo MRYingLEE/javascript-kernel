@@ -63,8 +63,36 @@ location in the JupyterLite site's contents before building the site. The
 URL must use the same hostname as the JupyterLite page (`localhost` and
 `127.0.0.1` are different browser origins). The notebook covers the host
 bridge, credentials, conversation state, file tools, shell approval,
-cancellation, and session cleanup. It requests the API key through the host's
-password dialog; the key is never entered into notebook source.
+cancellation, and session cleanup. It reads the API key from
+`examples/api_key.txt` in the JupyterLite workspace when that file exists, and
+otherwise requests it through the host's password dialog; the key is never
+entered into notebook source.
+
+The test site needs these dependencies, installed in the same Python
+environment:
+
+- `jupyterlite-core==0.8.7` builds the site.
+- `jupyterlite-pyodide-kernel==0.8.7` provides the Pyodide (Python) kernel that
+  the site launches alongside the JavaScript kernel.
+- `jupyterlite-terminal==1.8.0` provides the terminal extension, which supplies
+  the cockle shell commands used by `bash`. Without it the notebook's bash cell
+  fails with `The JupyterLite cockle shell is unavailable`.
+- The JavaScript kernel wheel (`jupyterlite_javascript_kernel`), built from
+  the `javascript-kernel` repository.
+
+```sh
+python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0" jupyter-server jupyterlab-widgets
+python -m pip install /path/to/jupyterlite_javascript_kernel-*.whl
+jupyter lite build --output-dir /tmp/pi-site --contents /path/to/site-contents
+mkdir -p /tmp/pi-site/files/pi-coding-agent/dist
+cp dist/index.js /tmp/pi-site/files/pi-coding-agent/dist/
+# Start command (keep it running while testing; open http://localhost:8891/lab):
+jupyter lite serve --output-dir=/tmp/pi-site --port=8891
+```
+
+`site-contents` holds `pi-for-javascript-kernel/examples/` (the notebook and
+`api_key.txt`). `jupyter lite build` drops the `pi-coding-agent/` folder, so
+copy `dist/index.js` after the build as shown.
 
 ## Defaults
 
@@ -105,7 +133,9 @@ Additional tools can be passed alongside these in `customTools`.
   JupyterLab file browser's `/drive`; `/.pi/agent/auth.json` is not exposed.
   File-based extensions and skills are not loaded by default.
 - **Shell:** `bash` uses a fresh cockle shell for each call. It is unavailable
-  unless JupyterLite's terminal extension provides cockle commands.
+  unless JupyterLite's terminal extension provides cockle commands. The manual
+  test site installs `jupyterlite-terminal` for this (see
+  [Manual integration test](#manual-integration-test)).
 - **Jupyter commands:** `discover_commands` and `execute_command` are opt-in
   and require the `jupyter-ai-command-tools` host bridge and the
   `jupyterlab_ai_commands` extension. `execute_command` asks for approval
