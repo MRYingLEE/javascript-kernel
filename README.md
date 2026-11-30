@@ -5,94 +5,147 @@ in the browser, for the JupyterLite JavaScript kernel in iframe and Web
 Worker modes.
 
 This package is upstream `@earendil-works/pi-coding-agent` bundled into a
-single ESM file, with one addition and one change:
+single ESM file, with two additions and one behavior change:
 
-- **Addition:** it also exports `InMemoryCredentialStore` from `pi-ai`,
-  because a browser has no `auth.json` file to read credentials from.
+- **Additions:** it exports `InMemoryCredentialStore` from `pi-ai`, because a
+  browser has no `auth.json` file to read credentials from, and
+  `createJupyterTools()` for host-backed Jupyter tools.
 - **Change:** `createAgentSession()` gives in-memory defaults to any options
   you leave out, and disables Pi's filesystem and shell tools.
 
-See [design.md](design.md) for the rationale.
+The design rationale, upstream SDK research, and future improvement notes are
+included in this README.
 
-## Usage
+## Design and compatibility
 
-```javascript
-import {
-  createAgentSession,
-  createJupyterTools,
-  defineTool,
-  InMemoryCredentialStore,
-  ModelRuntime,
-} from "@jupyterlite/pi-coding-agent";
+This package is a browser build of
+`@earendil-works/pi-coding-agent` for notebook code running in the JupyterLite
+JavaScript kernel. Its goal is to preserve the upstream SDK API, not introduce
+a second agent API:
 
-// Set credentials first: Pi picks the initial model from providers with a key.
-const modelRuntime = await ModelRuntime.create({
-  credentials: new InMemoryCredentialStore(),
-  modelsPath: null,
-});
-await modelRuntime.setRuntimeApiKey("anthropic", apiKey);
+- Upstream exports are re-exported, with `InMemoryCredentialStore` added from
+  `pi-ai` because the coding-agent package does not export it and browsers do
+  not have Pi's `auth.json`.
+- `createAgentSession()` is the only upstream export whose behavior changes:
+  omitted options receive in-memory, browser-compatible defaults. Explicit
+  caller options take precedence.
+- `createJupyterTools()` adapts Pi's built-in tool definitions to the
+  JavaScript kernel host-call interface. It does not reimplement Pi's tools.
+- The package is bundled as a self-contained ESM file because the kernel
+  resolves bare imports through a CDN, which cannot apply this package's Node
+  shims. The iframe and worker runtimes are not Node processes; workers also
+  have no DOM at import time.
 
-const { session } = await createAgentSession({
-  modelRuntime,
-  customTools: createJupyterTools(),
-});
-try {
-  await session.prompt("Explain closures in one paragraph");
-  const text = session.getLastAssistantText();
-  display({ _toMime: () => ({ "text/markdown": text, "text/plain": text }) });
-} finally {
-  session.dispose();
-}
-```
+The design follows Pi's full-control SDK example: explicit model runtime,
+in-memory settings and session managers, and an empty resource loader unless
+the caller opts into workspace context. This avoids file-backed defaults and
+filesystem discovery that do not apply to the kernel. `cwd` is a path label
+and session-grouping value, not a security boundary; the host independently
+confines workspace operations.
 
-Get the key at run time, and never write it in notebook source. Everything
-after `createAgentSession()` is the upstream SDK: `subscribe()`, `abort()`,
-`steer()`, `followUp()`, and so on.
+### Upstream SDK behavior
 
-The JavaScript kernel treats ordinary objects passed to `display()` as values
-and renders them as JSON. Wrap a raw MIME bundle in `_toMime()` to render its
-MIME types instead.
+The package targets Pi coding-agent 1.6.1. Pi's SDK documentation describes a
+Node.js or Bun process rather than browser support. The lower-level `pi-ai`
+package documents browser use, while coding-agent imports Node APIs; this
+package bundles it with shims. Bedrock and OAuth login remain Node-only, and
+providers must permit browser requests through CORS.
 
-## Manual integration test
+The SDK is the package's sole Pi interface. RPC and JSON modes are not used:
+they require a child process and JSONL or one-shot process I/O, whereas the
+kernel can call the SDK directly in-process. SDK session events include
+cumulative message snapshots; JSON/RPC wire events have different shapes and
+lifecycles.
 
-Open [the Pi tools test notebook](examples/pi-agent-tools-manual-test.ipynb)
-in JupyterLite with the JavaScript kernel and host-tools extension enabled.
-It loads the locally built package from
-`/files/pi-coding-agent/dist/index.js`, so copy `dist/index.js` into that
-location in the JupyterLite site's contents before building the site. The
-URL must use the same hostname as the JupyterLite page (`localhost` and
-`127.0.0.1` are different browser origins). The notebook covers the host
-bridge, credentials, conversation state, file tools, shell approval,
-cancellation, and session cleanup. It reads the API key from
-`examples/api_key.txt` in the JupyterLite workspace when that file exists, and
-otherwise requests it through the host's password dialog; the key is never
-entered into notebook source.
+Relevant SDK semantics:
 
-The test site needs these dependencies, installed in the same Python
-environment:
+- `createAgentSession()` returns `{ session, ... }`; the session owns its
+  conversation, model, tools, queue, compaction, and extension runtime.
+- `prompt()` resolves after the run, including retries. `message_end` is
+  authoritative; `agent_settled`, not `agent_end`, indicates Pi will not
+  continue. `abort()` cancels active work, and `dispose()` releases the
+  session.
+- Repeated prompts on a session retain conversation context. The session
+  manager, not direct mutation of internal agent state, is authoritative for
+  session context. Replacing the active session through
+  `AgentSessionRuntime` recreates services, so callers should subscribe again.
+- `noTools` accepts `"all"` or `"builtin"`; `"builtin"` disables Pi's
+  built-in `read`, `bash`, `edit`, and `write` tools while preserving
+  `customTools`.
+- `AssistantMessage.content` contains text, thinking, and tool calls.
+  `ImageContent` can appear in user messages and tool results, not assistant
+  message content. Tool-specific data is carried in result details.
+- Pi extensions run with full OS permissions in Node environments. This
+  package does not load extensions by default; enabling workspace context
+  does not execute project code.
 
-- `jupyterlite-core==0.8.7` builds the site.
-- `jupyterlite-pyodide-kernel==0.8.7` provides the Pyodide (Python) kernel that
-  the site launches alongside the JavaScript kernel.
-- `jupyterlite-terminal==1.8.0` provides the terminal extension, which supplies
-  the cockle shell commands used by `bash`. Without it the notebook's bash cell
-  fails with `The JupyterLite cockle shell is unavailable`.
-- The JavaScript kernel wheel (`jupyterlite_javascript_kernel`), built from
-  the `javascript-kernel` repository.
+### Workspace trust boundary
 
-```sh
-python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0" jupyter-server jupyterlab-widgets
-python -m pip install /path/to/jupyterlite_javascript_kernel-*.whl
-jupyter lite build --output-dir /tmp/pi-site --contents /path/to/site-contents
-mkdir -p /tmp/pi-site/files/pi-coding-agent/dist
-cp dist/index.js /tmp/pi-site/files/pi-coding-agent/dist/
-# Start command (keep it running while testing; open http://localhost:8891/lab):
-jupyter lite serve --output-dir=/tmp/pi-site --port=8891
-```
+The opt-in resource loader and host-backed tools intentionally keep
+authorization in the JupyterLab host:
 
-`site-contents` holds `pi-for-javascript-kernel/examples/` (the notebook and
-`api_key.txt`). `jupyter lite build` drops the `pi-coding-agent/` folder, so
-copy `dist/index.js` after the build as shown.
+- The notebook can choose to request context, but its `cwd` or a boolean in
+  notebook code is not authorization. The host validates each path and
+  operation independently.
+- Context files are explicitly selected, bounded, and approved by the host;
+  no recursive workspace scan or filesystem mirroring takes place. The
+  credential file is excluded. Reloading context goes through the host again.
+- Loaded project text is untrusted input. It can guide the model but cannot
+  override path checks, tool approval, or host policy.
+- File reads and searches do not require approval, while writes, shell
+  commands, context loads, and Jupyter command execution use host approval as
+  described above. Keep approval dialogs and host-side path checks even if
+  the kernel-side helper validates inputs too.
+
+## Acceptance criteria
+
+- `import { createAgentSession } from '@jupyterlite/pi-coding-agent'` works
+  in the iframe kernel without a subprocess or server.
+- Exports match upstream plus `InMemoryCredentialStore` and the documented
+  Jupyter helpers; `createAgentSession()` preserves upstream behavior when
+  callers supply the options.
+- Defaults do not access the filesystem or spawn processes; only provider
+  requests are made, and only caller-provided custom tools are active.
+- Repeated prompts retain context, `abort()` stops active work, and
+  `dispose()` releases the session.
+- Missing credentials, provider/CORS failures, and unsupported features
+  surface as prompt errors or Pi error messages, never as success-shaped
+  empty output.
+- Workspace context is opt-in. The host rejects paths outside the selected
+  `/drive` root, traversal, credential-file access, and over-limit requests,
+  even if a notebook bypasses helper validation.
+- Context cancellation and denied access are visible, and no extension code,
+  package installation, or filesystem mirroring is performed.
+- Build, unit tests, browser tests, and the manual JupyterLite scenario pass.
+
+## Future directions
+
+The current opt-in context loader is the first workspace-aware improvement.
+Potential follow-ups should remain independent and opt-in:
+
+- **Workspace skills:** Prototype explicit skill-directory selection,
+  directory enumeration, and frontmatter validation. Show the selected
+  `SKILL.md` resources before including them, and make approved skill files
+  readable through the existing host-backed `read` tool. Do not enable broad
+  `.pi/` or `.agents/` discovery or execute extension code.
+- **Restart-safe sessions:** If persistence is added, design it separately
+  from workspace context. Prefer an opt-in origin-scoped store with explicit
+  list, resume, delete, and export controls; do not persist credentials or
+  silently write transcripts beside notebooks. Transcripts may contain
+  prompts, code, tool output, and personal data, so size limits, migration,
+  and recovery diagnostics are required.
+- **Image resizing:** A browser-compatible implementation may reduce large
+  image requests. It must work in both iframe and worker modes, preserve
+  supported formats and orientation where possible, and report failures.
+- **Onboarding helpers:** Keep credential entry in the host password dialog.
+  Add higher-level setup or display helpers only if real usage demonstrates
+  repeated boilerplate; preserve the upstream-compatible session API.
+
+The kernel adaptation should continue to use the existing host-call seam,
+avoid copying Pi Lite's JupyterLab-only host services or drive mirror, and
+keep `/drive` confinement and approval policy in the host. Any new resource
+feature should be opt-in, inspectable, bounded, abortable, and covered by
+host-side validation as well as browser and manual JupyterLite tests.
 
 ## Defaults
 
@@ -193,7 +246,46 @@ const { session } = await createAgentSession({
 - **Providers:** the provider must accept browser requests (CORS). Bedrock
   and OAuth login need Node.
 - **HTML output:** the example notebook displays model-generated `text/html`
-  without a sandbox. See [Technical debt](design.md#technical-debt).
+  without a sandbox. See [Technical debt](#technical-debt).
+
+## Usage
+
+```javascript
+import {
+  createAgentSession,
+  createJupyterTools,
+  defineTool,
+  InMemoryCredentialStore,
+  ModelRuntime,
+} from "@jupyterlite/pi-coding-agent";
+
+// Set credentials first: Pi picks the initial model from providers with a key.
+const modelRuntime = await ModelRuntime.create({
+  credentials: new InMemoryCredentialStore(),
+  modelsPath: null,
+});
+await modelRuntime.setRuntimeApiKey("anthropic", apiKey);
+
+const { session } = await createAgentSession({
+  modelRuntime,
+  customTools: createJupyterTools(),
+});
+try {
+  await session.prompt("Explain closures in one paragraph");
+  const text = session.getLastAssistantText();
+  display({ _toMime: () => ({ "text/markdown": text, "text/plain": text }) });
+} finally {
+  session.dispose();
+}
+```
+
+Get the key at run time, and never write it in notebook source. Everything
+after `createAgentSession()` is the upstream SDK: `subscribe()`, `abort()`,
+`steer()`, `followUp()`, and so on.
+
+The JavaScript kernel treats ordinary objects passed to `display()` as values
+and renders them as JSON. Wrap a raw MIME bundle in `_toMime()` to render its
+MIME types instead.
 
 ## Development
 
@@ -208,6 +300,47 @@ npm run test:browser   # headless Chrome, page and worker, mocked Anthropic API
 you update Pi, change both pinned versions, rebuild, and run both test
 suites. A failure while the module loads usually means a new Node API needs
 a shim.
+
+## Manual integration test
+
+Open [the Pi tools test notebook](examples/pi-agent-tools-manual-test.ipynb)
+in JupyterLite with the JavaScript kernel and host-tools extension enabled.
+It loads the locally built package from
+`/files/pi-coding-agent/dist/index.js`, so copy `dist/index.js` into that
+location in the JupyterLite site's contents before building the site. The
+URL must use the same hostname as the JupyterLite page (`localhost` and
+`127.0.0.1` are different browser origins). The notebook covers the host
+bridge, credentials, conversation state, file tools, shell approval,
+cancellation, and session cleanup. It reads the API key from
+`examples/api_key.txt` in the JupyterLite workspace when that file exists, and
+otherwise requests it through the host's password dialog; the key is never
+entered into notebook source.
+
+The test site needs these dependencies, installed in the same Python
+environment:
+
+- `jupyterlite-core==0.8.7` builds the site.
+- `jupyterlite-pyodide-kernel==0.8.7` provides the Pyodide (Python) kernel that
+  the site launches alongside the JavaScript kernel.
+- `jupyterlite-terminal==1.8.0` provides the terminal extension, which supplies
+  the cockle shell commands used by `bash`. Without it the notebook's bash cell
+  fails with `The JupyterLite cockle shell is unavailable`.
+- The JavaScript kernel wheel (`jupyterlite_javascript_kernel`), built from
+  the `javascript-kernel` repository.
+
+```sh
+python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0" jupyter-server jupyterlab-widgets
+python -m pip install /path/to/jupyterlite_javascript_kernel-*.whl
+jupyter lite build --output-dir /tmp/pi-site --contents /path/to/site-contents
+mkdir -p /tmp/pi-site/files/pi-coding-agent/dist
+cp dist/index.js /tmp/pi-site/files/pi-coding-agent/dist/
+# Start command (keep it running while testing; open http://localhost:8891/lab):
+jupyter lite serve --output-dir=/tmp/pi-site --port=8891
+```
+
+`site-contents` holds `pi-for-javascript-kernel/examples/` (the notebook and
+`api_key.txt`). `jupyter lite build` drops the `pi-coding-agent/` folder, so
+copy `dist/index.js` after the build as shown.
 
 ## License
 
