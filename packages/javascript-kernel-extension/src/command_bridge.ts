@@ -1,16 +1,17 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { Dialog, showDialog } from '@jupyterlab/apputils';
 import type {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
 } from '@jupyterlab/application';
 import { IJavaScriptKernelStartupRegistry } from '@jupyterlite/javascript-kernel';
 import type { JavaScriptKernel } from '@jupyterlite/javascript-kernel';
+import { requestApproval } from './approval';
 
 const HOST_ID = 'jupyter-ai-command-tools';
 const MAX_APPROVAL_INPUT = 2000;
+const COMMAND_APPROVAL_GROUP = 'jupyterlab-commands';
 
 interface ICommandDescription {
   id: string;
@@ -64,7 +65,13 @@ async function dispatchCommandCall(
         throw new Error(`Unknown JupyterLab command: ${commandId}`);
       }
       const commandArgs = input.args === undefined ? {} : asRecord(input.args);
-      await approve(commandId, commandArgs);
+      await requestApproval({
+        title: 'Allow Pi to execute a JupyterLab command?',
+        detail: approvalDetail(commandId, commandArgs),
+        deniedMessage: 'The JupyterLab command was not approved',
+        key: `command:${commandId}`,
+        group: COMMAND_APPROVAL_GROUP
+      });
       throwIfAborted(signal);
       const result = await app.commands.execute(
         commandId,
@@ -105,19 +112,12 @@ async function discoverCommands(
   return { commands };
 }
 
-async function approve(
+function approvalDetail(
   commandId: string,
   args: Record<string, unknown>
-): Promise<void> {
+): string {
   const details = JSON.stringify(args, null, 2);
-  const result = await showDialog({
-    title: 'Allow Pi to execute a JupyterLab command?',
-    body: `${commandId}\n\n${details.slice(0, MAX_APPROVAL_INPUT)}${details.length > MAX_APPROVAL_INPUT ? '\n…' : ''}`,
-    buttons: [Dialog.cancelButton(), Dialog.okButton({ label: 'Allow' })]
-  });
-  if (!result.button.accept) {
-    throw new Error('The JupyterLab command was not approved');
-  }
+  return `${commandId}\n\n${details.slice(0, MAX_APPROVAL_INPUT)}${details.length > MAX_APPROVAL_INPUT ? '\n…' : ''}`;
 }
 
 /**
