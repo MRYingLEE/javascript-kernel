@@ -618,7 +618,7 @@ function asCockleResult(value: unknown): ICockleResult {
   };
 }
 
-async function callHost(
+export async function callHost(
   method: string,
   args: unknown,
   signal?: AbortSignal,

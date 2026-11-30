@@ -1,46 +1,27 @@
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai';
 import {
   createAgentSession as createPiAgentSession,
-  createExtensionRuntime,
   ModelRuntime,
   type CreateAgentSessionOptions,
   type CreateAgentSessionResult,
-  type ResourceLoader,
   SessionManager,
   SettingsManager
 } from '@earendil-works/pi-coding-agent';
+import { emptyResourceLoader } from './resource-loader';
 export { createJupyterTools } from './jupyter-tools';
 export type { IJupyterToolsOptions } from './jupyter-tools';
+export { createJupyterResourceLoader } from './resource-loader';
+export type {
+  IJupyterReloadOptions,
+  IJupyterResourceLoader,
+  IWorkspaceContextOptions
+} from './resource-loader';
 
 export * from '@earendil-works/pi-coding-agent';
 export { InMemoryCredentialStore } from '@earendil-works/pi-ai';
 
 const DEFAULT_CWD = '/';
 const DEFAULT_AGENT_DIR = '/.pi/agent';
-
-/**
- * The resource loader of Pi's full-control example: no extensions, skills,
- * prompt templates, themes or context files, and Pi's default system prompt.
- */
-function emptyResourceLoader(): ResourceLoader {
-  return {
-    getExtensions: () => ({
-      extensions: [],
-      errors: [],
-      runtime: createExtensionRuntime()
-    }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
-    getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => undefined,
-    getSystemPromptSource: () => undefined,
-    getAppendSystemPrompt: () => [],
-    getAppendSystemPromptSources: () => [],
-    extendResources: () => {},
-    reload: async () => {}
-  };
-}
 
 /**
  * Pi's `createAgentSession()` with in-memory services for the options the

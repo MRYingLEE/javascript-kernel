@@ -126,12 +126,56 @@ Only pass `createJupyterTools()` when running inside that JavaScript kernel;
 Node and other browser runtimes have no JupyterLab file or shell host.
 Additional tools can be passed alongside these in `customTools`.
 
+## Workspace context
+
+`createJupyterResourceLoader()` is an opt-in alternative to the default
+resource loader. It loads an explicit list of project guidance files, such as
+`AGENTS.md`, from a workspace under `/drive`:
+
+```javascript
+import {
+  createAgentSession,
+  createJupyterResourceLoader,
+  createJupyterTools,
+} from "@jupyterlite/pi-coding-agent";
+
+const cwd = "/drive/projects/demo";
+const resourceLoader = await createJupyterResourceLoader({
+  cwd,
+  contextFiles: ["AGENTS.md", "README.md"],
+});
+const { session } = await createAgentSession({
+  cwd,
+  resourceLoader,
+  customTools: createJupyterTools({ cwd }),
+});
+```
+
+- Context files are relative to `cwd`, or absolute paths under `cwd`. Paths
+  outside `cwd`, `..` traversal, and the Pi credential file are rejected. The
+  loader never scans `/drive` for files.
+- Each load makes one `jupyter-host` call, `workspace.context.load`, which asks
+  the user to allow reading the listed files. Declining or cancelling fails the
+  load, and no context files are loaded. `session.reload()` reuses the load made
+  when the loader was created, so the user is asked once. Later reloads ask
+  again.
+- The host enforces these limits: at most 10 files, only `.md`, `.markdown`, and
+  `.txt` files, 64 KiB per file, and 256 KiB in total. Files that fail the
+  per-file checks are skipped. Each skip is reported in
+  `resourceLoader.diagnostics`.
+- Loaded files are untrusted project text. They cannot override host approval,
+  tool approval, or path limits.
+- The JavaScript kernel host-tools extension must implement
+  `workspace.context.load`. An older host rejects the load with
+  `Unsupported Jupyter host method`.
+
 ## Limitations
 
 - **Filesystem:** Pi's Node filesystem shim contains Pi's package files and
   bounded temporary output files. The Jupyter tools access files under the
   JupyterLab file browser's `/drive`; `/.pi/agent/auth.json` is not exposed.
-  File-based extensions and skills are not loaded by default.
+  File-based extensions and skills are not loaded by default. Workspace
+  context files load only through `createJupyterResourceLoader()`.
 - **Shell:** `bash` uses a fresh cockle shell for each call. It is unavailable
   unless JupyterLite's terminal extension provides cockle commands. The manual
   test site installs `jupyterlite-terminal` for this (see
@@ -139,7 +183,11 @@ Additional tools can be passed alongside these in `customTools`.
 - **Jupyter commands:** `discover_commands` and `execute_command` are opt-in
   and require the `jupyter-ai-command-tools` host bridge and the
   `jupyterlab_ai_commands` extension. `execute_command` asks for approval
-  before calling a JupyterLab command.
+  before calling a JupyterLab command. The dialog offers "Approve once",
+  "Approve for this session" (that command ID), and "Approve all commands for
+  this session". Session approvals reset when the page reloads. File writes and
+  shell commands use the same dialog, with "Approve for this session" scoped to
+  the exact path or command.
 - **Images:** they are passed through without resizing, because Pi's image
   library needs Node.
 - **Providers:** the provider must accept browser requests (CORS). Bedrock
