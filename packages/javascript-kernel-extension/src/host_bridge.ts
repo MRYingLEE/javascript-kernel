@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import { Dialog, InputDialog, showDialog } from '@jupyterlab/apputils';
+import { Dialog, InputDialog } from '@jupyterlab/apputils';
 import type {
   JupyterFrontEnd,
   JupyterFrontEndPlugin
@@ -9,9 +9,14 @@ import type {
 import { IJavaScriptKernelStartupRegistry } from '@jupyterlite/javascript-kernel';
 import type { Contents } from '@jupyterlab/services';
 import type { JavaScriptKernel } from '@jupyterlite/javascript-kernel';
+import { requestApproval } from './approval';
 
 const HOST_ID = 'jupyter-host';
 const DRIVE = '/drive';
+const CONTEXT_MAX_FILES = 10;
+const CONTEXT_MAX_FILE_BYTES = 64 * 1024;
+const CONTEXT_MAX_TOTAL_BYTES = 256 * 1024;
+const CONTEXT_FILE_TYPE = /\.(?:md|markdown|txt)$/i;
 const SHELL_COMMANDS = {
   execute: '@jupyterlite/terminal:execute-shell',
   start: '@jupyterlite/terminal:start-shell',
@@ -27,6 +32,23 @@ interface IFileStat {
 interface IFileRead {
   content: string;
   encoding: 'utf8' | 'base64';
+}
+
+interface IContextCandidate {
+  relative: string;
+  absolute: string;
+  size?: number;
+}
+
+interface IContextDiagnostic {
+  type: 'error';
+  message: string;
+  path?: string;
+}
+
+interface IWorkspaceContextResult {
+  files: { path: string; content: string }[];
+  diagnostics: IContextDiagnostic[];
 }
 
 interface ICockleResult {
@@ -78,6 +100,8 @@ async function dispatchHostCall(
       return fileList(contents, filePath(input.path));
     case 'file.read':
       return fileRead(contents, filePath(input.path));
+    case 'workspace.context.load':
+      return loadWorkspaceContext(contents, input, signal);
     case 'credential.prompt': {
       const provider = requiredString(input.provider, 'provider');
       const result = await InputDialog.getPassword({
@@ -99,10 +123,12 @@ async function dispatchHostCall(
     case 'file.write': {
       const path = filePath(input.path);
       const content = requiredString(input.content, 'content');
-      await approve(
-        'Allow Pi to write a file?',
-        `${path}\n\n${content.slice(0, 1000)}${content.length > 1000 ? '\n…' : ''}`
-      );
+      await requestApproval({
+        title: 'Allow Pi to write a file?',
+        detail: `${path}\n\n${content.slice(0, 1000)}${content.length > 1000 ? '\n…' : ''}`,
+        deniedMessage: 'The tool call was not approved',
+        key: `file.write:${path}`
+      });
       throwIfAborted(signal);
       await ensureParentDirectories(contents, path);
       const model = path.endsWith('.ipynb')
@@ -130,10 +156,12 @@ async function dispatchHostCall(
         typeof input.timeout === 'number' && Number.isFinite(input.timeout)
           ? Math.max(1, Math.min(input.timeout, 600))
           : 120;
-      await approve(
-        'Allow Pi to run a shell command?',
-        `${cwd}$ ${command.slice(0, 1000)}${command.length > 1000 ? '\n…' : ''}`
-      );
+      await requestApproval({
+        title: 'Allow Pi to run a shell command?',
+        detail: `${cwd}$ ${command.slice(0, 1000)}${command.length > 1000 ? '\n…' : ''}`,
+        deniedMessage: 'The tool call was not approved',
+        key: `shell.exec:${cwd}:${command}`
+      });
       throwIfAborted(signal);
       return executeCockle(app, command, cwd, timeout * 1000, signal);
     }
@@ -205,6 +233,121 @@ async function fileRead(
     throw new Error(`Unsupported file content: ${absolutePath}`);
   }
   return { content: model.content, encoding: image ? 'base64' : 'utf8' };
+}
+
+async function loadWorkspaceContext(
+  contents: Contents.IManager,
+  input: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<IWorkspaceContextResult> {
+  const root = filePath(input.root);
+  const rootStat = await fileStat(contents, root);
+  if (rootStat.type !== 'directory') {
+    throw new Error(`Workspace root is not a directory: ${root}`);
+  }
+  if (!Array.isArray(input.files)) {
+    throw new Error('Host call requires a files array');
+  }
+  if (input.files.length > CONTEXT_MAX_FILES) {
+    throw new Error(
+      `Workspace context allows at most ${CONTEXT_MAX_FILES} files`
+    );
+  }
+
+  const diagnostics: IContextDiagnostic[] = [];
+  const candidates: IContextCandidate[] = [];
+  const seen = new Set<string>();
+  for (const entry of input.files) {
+    throwIfAborted(signal);
+    let planned: IContextCandidate;
+    try {
+      planned = resolveContextFile(root, entry);
+    } catch (error) {
+      diagnostics.push({ type: 'error', message: errorMessage(error) });
+      continue;
+    }
+    if (seen.has(planned.absolute)) {
+      continue;
+    }
+    seen.add(planned.absolute);
+    const skip = (message: string) =>
+      diagnostics.push({
+        type: 'error',
+        message: `${planned.relative}: ${message}`,
+        path: planned.relative
+      });
+    const stat = await fileStat(contents, planned.absolute);
+    if (!stat.exists) {
+      skip('file not found');
+    } else if (stat.type !== 'file') {
+      skip('only regular files can be loaded');
+    } else if (!CONTEXT_FILE_TYPE.test(planned.relative)) {
+      skip('unsupported file type (allowed: .md, .markdown, .txt)');
+    } else if (stat.size !== undefined && stat.size > CONTEXT_MAX_FILE_BYTES) {
+      skip(`file is larger than ${CONTEXT_MAX_FILE_BYTES} bytes`);
+    } else {
+      candidates.push({ ...planned, size: stat.size });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return { files: [], diagnostics };
+  }
+  const knownTotal = candidates.reduce((sum, c) => sum + (c.size ?? 0), 0);
+  if (knownTotal > CONTEXT_MAX_TOTAL_BYTES) {
+    throw new Error(
+      `Workspace context exceeds ${CONTEXT_MAX_TOTAL_BYTES} bytes in total`
+    );
+  }
+
+  await approveWorkspaceContext(root, candidates, signal);
+
+  const encoder = new TextEncoder();
+  const files: { path: string; content: string }[] = [];
+  let totalBytes = 0;
+  for (const candidate of candidates) {
+    throwIfAborted(signal);
+    const { content } = await fileRead(contents, candidate.absolute);
+    const skip = (message: string) =>
+      diagnostics.push({
+        type: 'error',
+        message: `${candidate.relative}: ${message}`,
+        path: candidate.relative
+      });
+    if (content.includes('\u0000')) {
+      skip('binary content is not supported');
+      continue;
+    }
+    const bytes = encoder.encode(content).byteLength;
+    if (bytes > CONTEXT_MAX_FILE_BYTES) {
+      skip(`file is larger than ${CONTEXT_MAX_FILE_BYTES} bytes`);
+      continue;
+    }
+    totalBytes += bytes;
+    if (totalBytes > CONTEXT_MAX_TOTAL_BYTES) {
+      throw new Error(
+        `Workspace context exceeds ${CONTEXT_MAX_TOTAL_BYTES} bytes in total`
+      );
+    }
+    files.push({ path: candidate.relative, content });
+  }
+  return { files, diagnostics };
+}
+
+function resolveContextFile(root: string, entry: unknown): IContextCandidate {
+  const relative = requiredString(entry, 'file path');
+  if (relative.startsWith('/') || /(^|[\\/])\.\.([\\/]|$)/.test(relative)) {
+    throw new Error(`${relative}: path must stay inside the workspace root`);
+  }
+  const absolute = filePath(`${root}/${relative}`);
+  if (!absolute.startsWith(`${root}/`)) {
+    throw new Error(`${relative}: path must stay inside the workspace root`);
+  }
+  return { relative: absolute.slice(root.length + 1), absolute };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function ensureParentDirectories(
@@ -306,14 +449,34 @@ function abortable<T>(
   });
 }
 
-async function approve(title: string, detail: string): Promise<void> {
-  const result = await showDialog({
-    title,
-    body: detail,
+async function approveWorkspaceContext(
+  root: string,
+  candidates: IContextCandidate[],
+  signal: AbortSignal
+): Promise<void> {
+  throwIfAborted(signal);
+  const listing = candidates
+    .map(c => `${c.relative} (${c.size ?? 'unknown'} bytes)`)
+    .join('\n');
+  const dialog = new Dialog({
+    title: 'Allow Pi to read workspace instructions?',
+    body: `Workspace: ${root}\n\n${listing}`,
     buttons: [Dialog.cancelButton(), Dialog.okButton({ label: 'Allow' })]
   });
+  const abort = () => dialog.dispose();
+  signal.addEventListener('abort', abort, { once: true });
+  let result: Dialog.IResult<unknown>;
+  try {
+    result = await dialog.launch();
+  } catch {
+    throwIfAborted(signal);
+    throw new Error('The workspace context request was cancelled');
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+  throwIfAborted(signal);
   if (!result.button.accept) {
-    throw new Error('The tool call was not approved');
+    throw new Error('The workspace context request was not approved');
   }
 }
 
