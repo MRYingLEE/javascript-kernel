@@ -93,9 +93,10 @@ authorization in the JupyterLab host:
 - Loaded project text is untrusted input. It can guide the model but cannot
   override path checks, tool approval, or host policy.
 - File reads and searches do not require approval, while writes, shell
-  commands, context loads, and Jupyter command execution use host approval as
-  described above. Keep approval dialogs and host-side path checks even if
-  the kernel-side helper validates inputs too.
+  commands, context loads, and Jupyter command execution use host approval
+  (see [Defaults](#defaults) and [Limitations](#limitations)). Keep approval
+  dialogs and host-side path checks even if the kernel-side helper validates
+  inputs too.
 
 ## Acceptance criteria
 
@@ -165,6 +166,10 @@ Pi's built-in `read`, `write`, `edit`, `ls`, `find`, `grep`, and `bash` tool
 definitions are available through `createJupyterTools()`. File tools use the
 JupyterLab file browser, and `bash` uses JupyterLite's cockle shell when
 available. Writes and shell commands ask for approval in the JupyterLab host.
+`grep` uses JavaScript regular expressions instead of ripgrep, keeps Pi's
+output format, and skips `.git`, `node_modules`, `__pycache__`,
+`.ipynb_checkpoints`, binary files, and files over 1 MiB. `find` and `grep`
+walk at most 20,000 entries; `grep` reports when it stops early.
 Pass `createJupyterTools({ includeShell: false })` to omit the shell tool.
 To discover and run JupyterLab commands, opt in to
 `createJupyterTools({ includeJupyterCommands: true })`. This requires the Pi
@@ -209,9 +214,12 @@ const { session } = await createAgentSession({
   loader never scans `/drive` for files.
 - Each load makes one `jupyter-host` call, `workspace.context.load`, which asks
   the user to allow reading the listed files. Declining or cancelling fails the
-  load, and no context files are loaded. `session.reload()` reuses the load made
-  when the loader was created, so the user is asked once. Later reloads ask
-  again.
+  load, and no context files are loaded. Every `session.reload()` loads the
+  files again through the host, which asks again; a failed reload clears the
+  previously loaded context.
+- Pass the loader to `createAgentSession()`. Pi's
+  `createAgentSessionServices()` always builds its own file-based loader, so
+  it cannot use this one.
 - The host enforces these limits: at most 10 files, only `.md`, `.markdown`, and
   `.txt` files, 64 KiB per file, and 256 KiB in total. Files that fail the
   per-file checks are skipped. Each skip is reported in
@@ -245,8 +253,10 @@ const { session } = await createAgentSession({
   library needs Node.
 - **Providers:** the provider must accept browser requests (CORS). Bedrock
   and OAuth login need Node.
-- **HTML output:** the example notebook displays model-generated `text/html`
-  without a sandbox. See [Technical debt](#technical-debt).
+- **HTML output:** the example notebook displays `text/html` from Jupyter
+  command results without a sandbox, so model-generated HTML runs in the
+  JupyterLab page. Sanitize or sandbox such output before reusing that cell
+  outside a trusted test.
 
 ## Usage
 
@@ -292,9 +302,13 @@ MIME types instead.
 ```bash
 npm install
 npm run build          # dist/index.js, dist/index.d.ts, dist/THIRD-PARTY-LICENSES.txt
-npm test               # option defaults (Node)
+npm run typecheck      # sources and tests
+npm test               # unit tests (Node)
 npm run test:browser   # headless Chrome, page and worker, mocked Anthropic API
 ```
+
+`test:browser` uses `/usr/bin/google-chrome`; set `CHROME_PATH` to use another
+Chrome or Chromium binary.
 
 `build.mjs` maps Node built-ins and Node-only packages to `src/shims`. When
 you update Pi, change both pinned versions, rebuild, and run both test

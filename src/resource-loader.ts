@@ -3,7 +3,13 @@ import {
   type ResourceDiagnostic,
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
-import { callHost } from "./jupyter-tools";
+import {
+  callHost,
+  errorMessage,
+  isRecord,
+  JUPYTER_HOST_ID,
+  throwIfAborted,
+} from "./host";
 
 const DRIVE = "/drive";
 const CREDENTIAL_PATH = "/drive/.pi/agent/auth.json";
@@ -29,6 +35,7 @@ export type IJupyterReloadOptions = PiReloadOptions & {
 export interface IJupyterResourceLoader extends ResourceLoader {
   /** Diagnostics from the most recent load, including rejected selections. */
   readonly diagnostics: ResourceDiagnostic[];
+  /** Load the selected files again through the host, which asks again. */
   reload(options?: IJupyterReloadOptions): Promise<void>;
 }
 
@@ -94,17 +101,20 @@ export async function createJupyterResourceLoader(
   );
   let state: ILoadState = { files: [], diagnostics: planDiagnostics };
   let generation = 0;
-  // The creation load already asked the user; the first reload reuses it.
-  let reuseInitialLoad = true;
 
   const load = async (signal?: AbortSignal): Promise<void> => {
     const current = ++generation;
-    let next: ILoadState;
+    // Only the most recent load may replace the state.
+    const commit = (next: ILoadState) => {
+      if (current === generation) {
+        state = next;
+      }
+    };
     try {
-      next = await loadPlannedFiles(root, planned, planDiagnostics, signal);
+      commit(await loadPlannedFiles(root, planned, planDiagnostics, signal));
     } catch (error) {
       // Fail closed: a declined or failed load must not keep earlier content.
-      next = {
+      commit({
         files: [],
         diagnostics: [
           ...planDiagnostics,
@@ -113,14 +123,8 @@ export async function createJupyterResourceLoader(
             message: `Workspace context was not loaded: ${errorMessage(error)}`,
           },
         ],
-      };
-      if (current === generation) {
-        state = next;
-      }
+      });
       throw error;
-    }
-    if (current === generation) {
-      state = next;
     }
   };
 
@@ -133,13 +137,8 @@ export async function createJupyterResourceLoader(
       agentsFiles: state.files.map((file) => ({ ...file })),
     }),
     getAppendSystemPrompt: () => (state.files.length ? [CONTEXT_NOTE] : []),
-    reload: async (reloadOptions?: IJupyterReloadOptions) => {
-      if (reuseInitialLoad) {
-        reuseInitialLoad = false;
-        return;
-      }
-      await load(reloadOptions?.signal);
-    },
+    reload: (reloadOptions?: IJupyterReloadOptions) =>
+      load(reloadOptions?.signal),
   };
 
   await load(options.signal);
@@ -229,14 +228,13 @@ async function loadPlannedFiles(
   planDiagnostics: ResourceDiagnostic[],
   signal?: AbortSignal,
 ): Promise<ILoadState> {
-  if (signal?.aborted) {
-    throw signal.reason ?? new Error("Workspace context load aborted");
-  }
+  throwIfAborted(signal);
   if (planned.length === 0) {
     return { files: [], diagnostics: [...planDiagnostics] };
   }
   const requested = new Set(planned.map((file) => file.relativePath));
   const value = await callHost(
+    JUPYTER_HOST_ID,
     LOAD_METHOD,
     { root, files: planned.map((file) => file.relativePath) },
     signal,
@@ -304,12 +302,4 @@ function asDiagnosticType(value: unknown): "warning" | "error" {
     throw new Error("The Jupyter host returned an invalid workspace context");
   }
   return value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

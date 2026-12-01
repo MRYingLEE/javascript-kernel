@@ -1,7 +1,8 @@
 /**
  * Loads dist/index.js in headless Chrome, in a page (the kernel's iframe
  * mode) and in a module worker (its worker mode), with the Anthropic API
- * mocked by the browser's network layer.
+ * mocked by the browser's network layer. Set CHROME_PATH to use a Chrome or
+ * Chromium other than /usr/bin/google-chrome.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -120,7 +121,9 @@ const WORKER = `
   return message.r;
 `;
 
-const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome'
+});
 let failed = false;
 try {
   for (const [mode, body] of [['iframe/page', PAGE], ['worker', WORKER]]) {

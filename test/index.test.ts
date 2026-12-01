@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const piCreate = vi.hoisted(() => vi.fn(async () => ({ session: {} })));
+const piCreate = vi.hoisted(() => vi.fn(async (_options: unknown) => ({ session: {} })));
 
 vi.mock('@earendil-works/pi-coding-agent', async importOriginal => ({
   ...(await importOriginal<object>()),

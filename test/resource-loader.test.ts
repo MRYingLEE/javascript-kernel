@@ -126,20 +126,24 @@ describe("createJupyterResourceLoader", () => {
     ]);
   });
 
-  it("reuses the creation load on the first reload, then asks again", async () => {
+  it("asks the host again on every reload", async () => {
     const loader = await createJupyterResourceLoader({
       cwd: "/drive/demo",
       contextFiles: ["AGENTS.md"],
     });
     const controller = new AbortController();
-
-    await loader.reload();
-    expect(hostCall).toHaveBeenCalledTimes(1);
-    expect(loader.getAgentsFiles().agentsFiles).toHaveLength(1);
+    hostCall.mockResolvedValueOnce({
+      files: [{ path: "AGENTS.md", content: "updated" }],
+      diagnostics: [],
+    });
 
     await loader.reload({ signal: controller.signal });
+
     expect(hostCall).toHaveBeenCalledTimes(2);
     expect(hostCall.mock.calls[1][3]).toBe(controller.signal);
+    expect(loader.getAgentsFiles().agentsFiles).toEqual([
+      { path: "/drive/demo/AGENTS.md", content: "updated" },
+    ]);
   });
 
   it("fails closed when the host declines, and clears earlier content", async () => {
@@ -148,7 +152,6 @@ describe("createJupyterResourceLoader", () => {
       contextFiles: ["AGENTS.md"],
     });
     expect(loader.getAgentsFiles().agentsFiles).toHaveLength(1);
-    await loader.reload();
     hostCall.mockRejectedValueOnce(new Error("The tool call was not approved"));
 
     await expect(loader.reload()).rejects.toThrow("not approved");

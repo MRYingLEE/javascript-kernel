@@ -1,4 +1,4 @@
-// Runs in a page or a module worker; mirrors the notebook usage in design.md.
+// Runs in a page or a module worker; mirrors the README usage example.
 import {
   createAgentSession,
   defineTool,

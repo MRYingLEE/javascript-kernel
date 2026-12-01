@@ -15,17 +15,35 @@ import {
   formatSize,
   truncateHead,
   truncateLine,
+  type GrepToolDetails,
   type GrepToolInput,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import {
+  callHost,
+  COMMAND_HOST_ID,
+  isRecord,
+  JUPYTER_HOST_ID,
+  throwIfAborted,
+} from "./host";
 
-const HOST_ID = "jupyter-host";
 const DRIVE = "/drive";
 const MAX_WALK_ENTRIES = 20000;
+const STAT_CONCURRENCY = 8;
+const SKIPPED_DIRECTORIES = new Set([
+  ".git",
+  "node_modules",
+  "__pycache__",
+  ".ipynb_checkpoints",
+]);
 const MAX_GREP_FILE_SIZE = 1024 * 1024;
-const MAX_GREP_MATCHES = 100;
+const DEFAULT_GREP_LIMIT = 100;
+const GREP_MAX_LINE_LENGTH = 500;
 const MAX_OUTPUT_LINES = 1000;
-const COMMAND_HOST_ID = "jupyter-ai-command-tools";
+const DEFAULT_SHELL_TIMEOUT_SECONDS = 120;
+const ANSI_PATTERN =
+  // eslint-disable-next-line no-control-regex
+  /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 const MIME_TYPE = /^[a-z]+\/[\w.+-]+$/;
 const MODEL_TEXT_TYPES = new Set([
   "application/json",
@@ -40,15 +58,6 @@ const MODEL_IMAGE_TYPES = new Set([
   "image/webp",
 ]);
 const MAX_MODEL_IMAGES = 4;
-
-interface IHostApi {
-  call(
-    hostId: string,
-    method: string,
-    args?: unknown,
-    signal?: AbortSignal,
-  ): Promise<unknown>;
-}
 
 interface IFileStat {
   exists: boolean;
@@ -68,9 +77,26 @@ interface ICockleResult {
   message: string;
 }
 
+interface IWalkFile {
+  path: string;
+  size: number;
+}
+
+interface IWalkState {
+  /** Set when the walk stopped at MAX_WALK_ENTRIES before visiting everything. */
+  truncated: boolean;
+}
+
+type ModelContent =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
 export interface IJupyterToolsOptions {
+  /** Working directory for relative tool paths. Default: `/drive`. */
   cwd?: string;
+  /** Include the cockle-backed `bash` tool. Default: true. */
   includeShell?: boolean;
+  /** Include `discover_commands` and `execute_command`. Default: false. */
   includeJupyterCommands?: boolean;
 }
 
@@ -82,99 +108,95 @@ export function createJupyterTools(
   options: IJupyterToolsOptions = {},
 ): ToolDefinition[] {
   const cwd = options.cwd ?? DRIVE;
-  const fileOperations = {
-    access: async (absolutePath: string) => {
-      const stat = await getStat(absolutePath);
-      if (!stat.exists) {
-        throw new Error(`No such file or directory: ${absolutePath}`);
-      }
-    },
-    readFile: async (absolutePath: string) => {
-      if (isPiTemporaryPath(absolutePath)) {
-        return Buffer.from(await fs.promises.readFile(absolutePath));
-      }
-      const result = asFileRead(
-        await callHost("file.read", { path: absolutePath }),
-      );
-      return Buffer.from(
-        result.content,
-        result.encoding === "base64" ? "base64" : "utf8",
-      );
-    },
-    detectImageMimeType: async (absolutePath: string) =>
-      imageMime(absolutePath),
+  const access = async (absolutePath: string) => {
+    if (!(await getStat(absolutePath)).exists) {
+      throw new Error(`No such file or directory: ${absolutePath}`);
+    }
   };
-  const writeOperations = {
-    ...fileOperations,
-    writeFile: async (absolutePath: string, content: string) => {
-      await callHost("file.write", { path: absolutePath, content });
-    },
+  const readFile = async (absolutePath: string) => {
+    if (isPiTemporaryPath(absolutePath)) {
+      return Buffer.from(await fs.promises.readFile(absolutePath));
+    }
+    const result = await readHostFile(absolutePath);
+    return Buffer.from(result.content, result.encoding);
   };
-  const listingOperations = {
-    exists: async (absolutePath: string) =>
-      (await getStat(absolutePath)).exists,
-    stat: async (absolutePath: string) => {
-      const stat = await getStat(absolutePath);
-      if (!stat.exists) {
-        throw new Error(`No such file or directory: ${absolutePath}`);
-      }
-      return { isDirectory: () => stat.type === "directory" };
-    },
-    readdir: async (absolutePath: string) =>
-      isPiTemporaryPath(absolutePath)
-        ? fs.promises.readdir(absolutePath)
-        : asStringArray(await callHost("file.list", { path: absolutePath })),
-  };
-  const findOperations = {
-    exists: async (absolutePath: string) =>
-      (await getStat(absolutePath)).exists,
-    glob: async (
-      pattern: string,
-      searchRoot: string,
-      options: { ignore: string[]; limit: number },
-    ) => {
-      const rootStat = await getStat(searchRoot);
-      if (!rootStat.exists) {
-        return [];
-      }
-      if (rootStat.type !== "directory") {
-        const relative = path.posix.relative(cwd, searchRoot);
-        return minimatch(relative, pattern, { dot: true, matchBase: true })
-          ? [searchRoot]
-          : [];
-      }
-      const files = await walkFiles(searchRoot);
-      return files
-        .filter((file) => {
-          const relative = path.posix.relative(searchRoot, file.path);
-          return (
-            !options.ignore.some((ignore) =>
-              minimatch(relative, ignore, { dot: true, matchBase: true }),
-            ) && minimatch(relative, pattern, { dot: true, matchBase: true })
-          );
-        })
-        .slice(0, options.limit)
-        .map((file) => file.path);
-    },
+  const writeFile = async (absolutePath: string, content: string) => {
+    await callJupyterHost("file.write", { path: absolutePath, content });
   };
 
   const tools = [
-    createReadToolDefinition(cwd, { operations: fileOperations }),
-    createWriteToolDefinition(cwd, {
+    createReadToolDefinition(cwd, {
       operations: {
-        writeFile: writeOperations.writeFile,
-        mkdir: async () => {},
+        access,
+        readFile,
+        detectImageMimeType: async (absolutePath: string) =>
+          imageMime(absolutePath),
       },
     }),
-    createEditToolDefinition(cwd, { operations: writeOperations }),
-    createLsToolDefinition(cwd, { operations: listingOperations }),
-    createFindToolDefinition(cwd, { operations: findOperations }),
+    createWriteToolDefinition(cwd, {
+      // The host creates missing parent directories when it writes.
+      operations: { writeFile, mkdir: async () => {} },
+    }),
+    createEditToolDefinition(cwd, {
+      operations: { access, readFile, writeFile },
+    }),
+    createLsToolDefinition(cwd, {
+      operations: {
+        exists: async (absolutePath: string) =>
+          (await getStat(absolutePath)).exists,
+        stat: async (absolutePath: string) => {
+          const stat = await getStat(absolutePath);
+          if (!stat.exists) {
+            throw new Error(`No such file or directory: ${absolutePath}`);
+          }
+          return { isDirectory: () => stat.type === "directory" };
+        },
+        readdir: (absolutePath: string) => listDirectory(absolutePath),
+      },
+    }),
+    createFindToolDefinition(cwd, {
+      operations: {
+        exists: async (absolutePath: string) =>
+          (await getStat(absolutePath)).exists,
+        glob: findFiles,
+      },
+    }),
     createGrepTool(cwd),
     ...(options.includeShell === false ? [] : [createCockleBashTool(cwd)]),
     ...(options.includeJupyterCommands ? createJupyterCommandTools() : []),
   ];
 
   return tools as ToolDefinition[];
+}
+
+async function findFiles(
+  pattern: string,
+  searchRoot: string,
+  options: { ignore: string[]; limit: number },
+): Promise<string[]> {
+  const rootStat = await getStat(searchRoot);
+  if (!rootStat.exists) {
+    return [];
+  }
+  if (rootStat.type !== "directory") {
+    return matchesGlob(path.posix.basename(searchRoot), pattern)
+      ? [searchRoot]
+      : [];
+  }
+  const results: string[] = [];
+  for await (const file of walkFiles(searchRoot)) {
+    const relative = path.posix.relative(searchRoot, file.path);
+    if (
+      matchesGlob(relative, pattern) &&
+      !options.ignore.some((ignore) => matchesGlob(relative, ignore))
+    ) {
+      results.push(file.path);
+      if (results.length >= options.limit) {
+        break;
+      }
+    }
+  }
+  return results;
 }
 
 function createJupyterCommandTools(): ToolDefinition[] {
@@ -193,7 +215,12 @@ function createJupyterCommandTools(): ToolDefinition[] {
       additionalProperties: false,
     } as ToolDefinition["parameters"],
     async execute(_toolCallId, params, signal) {
-      const result = await callCommandHost("commands.discover", params, signal);
+      const result = await callHost(
+        COMMAND_HOST_ID,
+        "commands.discover",
+        params,
+        signal,
+      );
       return {
         content: [
           { type: "text", text: JSON.stringify(result) ?? "No commands found" },
@@ -223,56 +250,37 @@ function createJupyterCommandTools(): ToolDefinition[] {
     } as ToolDefinition["parameters"],
     executionMode: "sequential",
     async execute(_toolCallId, params, signal) {
-      const result = await callCommandHost("commands.execute", params, signal);
-      const { content, mimeBundles } = commandResultContent(result);
-      const record = asRecord(
-        result,
-        "The Jupyter command returned an invalid result",
+      const result = await callHost(
+        COMMAND_HOST_ID,
+        "commands.execute",
+        params,
+        signal,
       );
+      if (!isRecord(result)) {
+        throw new Error("The Jupyter command returned an invalid result");
+      }
+      const mimeBundles = collectMimeBundles(result);
       return {
-        content,
+        content: commandResultContent(result),
         details: { result, mimeBundles },
-        isError: record.success === false,
+        isError: result.success === false,
       };
     },
   });
   return [discover, execute] as ToolDefinition[];
 }
 
-async function callCommandHost(
-  method: string,
-  args: unknown,
-  signal?: AbortSignal,
-): Promise<unknown> {
-  const host = (
-    globalThis as typeof globalThis & {
-      JupyterKernelHost?: IHostApi;
-    }
-  ).JupyterKernelHost;
-  if (!host) {
-    throw new Error(
-      "The Jupyter command bridge is unavailable. Enable the Pi Lite command bridge.",
-    );
-  }
-  return host.call(COMMAND_HOST_ID, method, args, signal);
-}
-
-function commandResultContent(value: unknown): {
-  content: Array<
-    | { type: "text"; text: string }
-    | { type: "image"; data: string; mimeType: string }
-  >;
-  mimeBundles: Array<Record<string, unknown>>;
-} {
-  const serialized = JSON.stringify(value);
-  const modelValue =
-    serialized === undefined ? undefined : JSON.parse(serialized);
-  const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
+/**
+ * Model-facing content for a command result: JSON text with rich MIME data
+ * replaced by placeholders, plus up to MAX_MODEL_IMAGES images.
+ */
+function commandResultContent(value: Record<string, unknown>): ModelContent[] {
+  const images: ModelContent[] = [];
   const visit = (item: unknown, isBundle = false): unknown => {
     if (Array.isArray(item)) {
       return item.map((entry) => visit(entry));
     }
-    if (!isPlainObject(item)) {
+    if (!isRecord(item)) {
       return item;
     }
     return Object.fromEntries(
@@ -296,11 +304,10 @@ function commandResultContent(value: unknown): {
       }),
     );
   };
+  // The JSON round trip drops values that cannot be sent to the model.
+  const modelValue = JSON.parse(JSON.stringify(value));
   const text = JSON.stringify(visit(modelValue)) ?? "Command completed";
-  return {
-    content: [{ type: "text", text }, ...images],
-    mimeBundles: collectMimeBundles(value),
-  };
+  return [{ type: "text", text }, ...images];
 }
 
 function collectMimeBundles(value: unknown): Array<Record<string, unknown>> {
@@ -310,11 +317,11 @@ function collectMimeBundles(value: unknown): Array<Record<string, unknown>> {
       item.forEach(visit);
       return;
     }
-    if (!isPlainObject(item)) {
+    if (!isRecord(item)) {
       return;
     }
     if (
-      isPlainObject(item.data) &&
+      isRecord(item.data) &&
       Object.keys(item.data).some((key) => MIME_TYPE.test(key))
     ) {
       bundles.push(item.data);
@@ -329,37 +336,30 @@ function collectMimeBundles(value: unknown): Array<Record<string, unknown>> {
   return bundles;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function asRecord(value: unknown, message: string): Record<string, unknown> {
-  if (!isPlainObject(value)) {
-    throw new Error(message);
-  }
-  return value;
-}
-
 function createCockleBashTool(cwd: string) {
   const tool = createBashToolDefinition(cwd, {
     operations: {
       exec: async (command, workingDirectory, { onData, signal, timeout }) => {
         const result = asCockleResult(
-          await callHost(
+          await callJupyterHost(
             "shell.exec",
-            {
-              command,
-              cwd: workingDirectory,
-              timeout,
-            },
+            { command, cwd: workingDirectory, timeout },
             signal,
           ),
         );
-        if (result.output) {
-          onData(Buffer.from(result.output));
+        let output = result.output.replace(ANSI_PATTERN, "");
+        // A failed shell may explain itself only in `message`.
+        if (result.status === "error" && result.message.trim()) {
+          const separator = output && !output.endsWith("\n") ? "\n" : "";
+          output += `${separator}${result.message.trim()}\n`;
+        }
+        if (output) {
+          onData(Buffer.from(output));
         }
         if (result.status === "timeout") {
-          throw new Error(`timeout:${timeout ?? 120}`);
+          throw new Error(
+            `timeout:${timeout ?? DEFAULT_SHELL_TIMEOUT_SECONDS}`,
+          );
         }
         return { exitCode: result.exitCode ?? 1 };
       },
@@ -369,6 +369,10 @@ function createCockleBashTool(cwd: string) {
   return { ...tool, executionMode: "sequential" as const };
 }
 
+/**
+ * Pi's grep tool runs ripgrep; this one searches host files with JavaScript
+ * regular expressions and keeps Pi's output format and details.
+ */
 function createGrepTool(cwd: string) {
   const tool = createGrepToolDefinition(cwd);
   type GrepExecute = NonNullable<typeof tool.execute>;
@@ -376,7 +380,7 @@ function createGrepTool(cwd: string) {
   return {
     ...tool,
     description:
-      "Search file contents using JavaScript regular expressions. Returns matching lines with file paths and line numbers.",
+      "Search file contents using JavaScript regular expressions. Returns matching lines with file paths and line numbers. Skips .git, node_modules, __pycache__, .ipynb_checkpoints, binary files, and files over 1MB.",
     promptSnippet: "Search file contents for patterns",
     async execute(
       _toolCallId: string,
@@ -387,133 +391,252 @@ function createGrepTool(cwd: string) {
     ) {
       const base = context?.cwd || cwd;
       const root = path.posix.resolve(base, params.path || ".");
-      const limit = Math.max(1, Math.floor(params.limit ?? MAX_GREP_MATCHES));
+      const limit = Math.max(1, Math.floor(params.limit ?? DEFAULT_GREP_LIMIT));
       const contextLines = Math.max(0, Math.floor(params.context ?? 0));
-      const glob = params.glob?.replace(/^(?:\.\/)+/, "");
+      // Like Pi's grep: drop a leading "./", keeping a "!" negation.
+      const glob = params.glob?.replace(/^(!?)(?:\.\/)+/, "$1");
       const regex = new RegExp(
         params.literal
           ? params.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
           : params.pattern,
         params.ignoreCase ? "i" : "",
       );
-      const stat = await getStat(root);
+      const stat = await getStat(root, signal);
       if (!stat.exists) {
-        throw new Error(`No such file or directory: ${root}`);
+        throw new Error(`Path not found: ${root}`);
       }
+      const walk: IWalkState = { truncated: false };
       const files =
         stat.type === "directory"
-          ? await walkFiles(root, signal)
-          : [{ path: root, size: stat.size ?? 0 }];
+          ? walkFiles(root, signal, walk)
+          : singleFile({ path: root, size: stat.size ?? 0 });
+
       const output: string[] = [];
       let matches = 0;
-      let skippedLarge = 0;
-      for (const file of files) {
-        if (signal?.aborted) {
-          throw signal.reason ?? new Error("Search aborted");
-        }
-        if (matches >= limit || output.length >= MAX_OUTPUT_LINES) {
+      let skipped = 0;
+      let outputCapped = false;
+      let linesTruncated = false;
+      for await (const file of files) {
+        throwIfAborted(signal);
+        if (matches >= limit || outputCapped) {
           break;
         }
-        if (file.size > MAX_GREP_FILE_SIZE || imageMime(file.path)) {
-          skippedLarge++;
-          continue;
-        }
-        const relative = path.posix.relative(root, file.path);
         if (
           glob &&
-          !minimatch(relative, glob, { dot: true, matchBase: true })
+          stat.type === "directory" &&
+          !matchesGlob(path.posix.relative(root, file.path), glob)
         ) {
           continue;
         }
-        const fileContents = asFileRead(
-          await callHost("file.read", { path: file.path }, signal),
-        );
-        const text = fileContents.content;
-        if (text.includes("\u0000")) {
+        if (file.size > MAX_GREP_FILE_SIZE || imageMime(file.path)) {
+          skipped++;
           continue;
         }
-        const lines = text.split("\n");
-        const display = path.posix.relative(base, file.path) || file.path;
-        for (let index = 0; index < lines.length && matches < limit; index++) {
-          if (!regex.test(lines[index])) {
-            continue;
-          }
-          matches++;
-          const start = Math.max(0, index - contextLines);
-          const end = Math.min(lines.length - 1, index + contextLines);
-          for (let current = start; current <= end; current++) {
-            const separator = current === index ? ":" : "-";
-            const { text: line } = truncateLine(
-              lines[current].replace(/\r/g, ""),
-            );
-            output.push(
-              `${display}${separator}${current + 1}${separator} ${line}`,
-            );
+        const { content, encoding } = await readHostFile(file.path, signal);
+        if (encoding !== "utf8" || content.includes("\u0000")) {
+          skipped++;
+          continue;
+        }
+        const lines = content.split(/\r?\n/);
+        const matchIndexes: number[] = [];
+        for (let index = 0; index < lines.length; index++) {
+          if (regex.test(lines[index])) {
+            matchIndexes.push(index);
+            if (matches + matchIndexes.length >= limit) {
+              break;
+            }
           }
         }
+        matches += matchIndexes.length;
+        const isMatch = new Set(matchIndexes);
+        const display = path.posix.relative(base, file.path) || file.path;
+        let printedThrough = -1;
+        for (const index of matchIndexes) {
+          const start = Math.max(printedThrough + 1, index - contextLines);
+          const end = Math.min(lines.length - 1, index + contextLines);
+          for (let current = start; current <= end; current++) {
+            if (output.length >= MAX_OUTPUT_LINES) {
+              outputCapped = true;
+              break;
+            }
+            const separator = isMatch.has(current) ? ":" : "-";
+            const { text, wasTruncated } = truncateLine(
+              lines[current],
+              GREP_MAX_LINE_LENGTH,
+            );
+            linesTruncated ||= wasTruncated;
+            output.push(
+              `${display}${separator}${current + 1}${separator} ${text}`,
+            );
+          }
+          printedThrough = end;
+        }
       }
+
+      if (!output.length) {
+        const suffix = walk.truncated
+          ? `\n\n[Search stopped after ${MAX_WALK_ENTRIES} entries. Narrow path or glob]`
+          : "";
+        return {
+          content: [{ type: "text" as const, text: `No matches found${suffix}` }],
+          details: undefined,
+        };
+      }
+      const details: GrepToolDetails = {};
       const notices: string[] = [];
       if (matches >= limit) {
-        notices.push(`${limit} matches limit reached`);
-      }
-      if (skippedLarge) {
-        notices.push(`${skippedLarge} large or binary files skipped`);
+        notices.push(
+          `${limit} matches limit reached. Use limit=${limit * 2} for more, or refine pattern`,
+        );
+        details.matchLimitReached = limit;
       }
       const truncation = truncateHead(output.join("\n"), {
         maxLines: MAX_OUTPUT_LINES,
       });
-      if (truncation.truncated) {
-        notices.push(`${formatSize(DEFAULT_MAX_BYTES)} output limit reached`);
+      if (outputCapped) {
+        notices.push(`${MAX_OUTPUT_LINES} output lines limit reached`);
       }
-      const text = output.length ? truncation.content : "No matches found";
+      // Output is already capped at MAX_OUTPUT_LINES, so only bytes can truncate.
+      if (truncation.truncated) {
+        notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+        details.truncation = truncation;
+      }
+      if (linesTruncated) {
+        notices.push(
+          `Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`,
+        );
+        details.linesTruncated = true;
+      }
+      if (skipped) {
+        notices.push(`${skipped} large or binary files skipped`);
+      }
+      if (walk.truncated) {
+        notices.push(
+          `Search stopped after ${MAX_WALK_ENTRIES} entries. Narrow path or glob`,
+        );
+      }
       const suffix = notices.length ? `\n\n[${notices.join(". ")}]` : "";
       return {
-        content: [{ type: "text", text: text + suffix }],
-        details: undefined,
+        content: [
+          { type: "text" as const, text: truncation.content + suffix },
+        ],
+        details: Object.keys(details).length ? details : undefined,
       };
     },
   };
 }
 
-async function walkFiles(
+async function* singleFile(file: IWalkFile): AsyncGenerator<IWalkFile> {
+  yield file;
+}
+
+/**
+ * Yield the files under `root` breadth-first, skipping tool and cache
+ * directories. The host has no recursive listing, so each entry needs a
+ * stat call; these run concurrently, and callers can stop early.
+ */
+async function* walkFiles(
   root: string,
   signal?: AbortSignal,
-): Promise<Array<{ path: string; size: number }>> {
-  const files: Array<{ path: string; size: number }> = [];
+  state: IWalkState = { truncated: false },
+): AsyncGenerator<IWalkFile> {
   const pending = [root];
   let visited = 0;
-  while (pending.length && visited < MAX_WALK_ENTRIES) {
-    if (signal?.aborted) {
-      throw signal.reason ?? new Error("Search aborted");
-    }
+  while (pending.length) {
+    throwIfAborted(signal);
     const directory = pending.shift()!;
-    const names = isPiTemporaryPath(directory)
-      ? await fs.promises.readdir(directory)
-      : asStringArray(await callHost("file.list", { path: directory }, signal));
-    for (const name of names) {
+    const names = await listDirectory(directory, signal);
+    const batch = names.slice(0, MAX_WALK_ENTRIES - visited);
+    visited += batch.length;
+    const entries = await mapConcurrent(batch, async (name) => {
       const absolutePath = path.posix.join(directory, name);
-      const stat = await getStat(absolutePath, signal);
-      visited++;
+      return { name, absolutePath, stat: await getStat(absolutePath, signal) };
+    });
+    for (const { name, absolutePath, stat } of entries) {
       if (stat.type === "directory") {
-        if (
-          ![
-            ".git",
-            "node_modules",
-            "__pycache__",
-            ".ipynb_checkpoints",
-          ].includes(name)
-        ) {
+        if (!SKIPPED_DIRECTORIES.has(name)) {
           pending.push(absolutePath);
         }
       } else if (stat.exists) {
-        files.push({ path: absolutePath, size: stat.size ?? 0 });
-      }
-      if (visited >= MAX_WALK_ENTRIES) {
-        break;
+        yield { path: absolutePath, size: stat.size ?? 0 };
       }
     }
+    if (
+      batch.length < names.length ||
+      (visited >= MAX_WALK_ENTRIES && pending.length)
+    ) {
+      state.truncated = true;
+      return;
+    }
   }
-  return files;
+}
+
+async function mapConcurrent<T, R>(
+  items: T[],
+  map: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await map(items[index]);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(STAT_CONCURRENCY, items.length) }, worker),
+  );
+  return results;
+}
+
+function matchesGlob(relativePath: string, pattern: string): boolean {
+  return minimatch(relativePath, pattern, { dot: true, matchBase: true });
+}
+
+function callJupyterHost(
+  method: string,
+  args: unknown,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  return callHost(JUPYTER_HOST_ID, method, args, signal);
+}
+
+async function listDirectory(
+  absolutePath: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (isPiTemporaryPath(absolutePath)) {
+    return fs.promises.readdir(absolutePath);
+  }
+  const value = await callJupyterHost("file.list", { path: absolutePath }, signal);
+  if (
+    !Array.isArray(value) ||
+    !value.every((entry) => typeof entry === "string")
+  ) {
+    throw new Error("The Jupyter host returned an invalid directory listing");
+  }
+  return value;
+}
+
+async function readHostFile(
+  absolutePath: string,
+  signal?: AbortSignal,
+): Promise<IFileRead> {
+  const value = await callJupyterHost("file.read", { path: absolutePath }, signal);
+  if (
+    !isRecord(value) ||
+    typeof value.content !== "string" ||
+    (value.encoding !== "utf8" && value.encoding !== "base64")
+  ) {
+    throw new Error("The Jupyter host returned invalid file contents");
+  }
+  return { content: value.content, encoding: value.encoding };
 }
 
 async function getStat(
@@ -529,111 +652,54 @@ async function getStat(
         size: stat.size,
       };
     } catch (error) {
-      if (
-        error &&
-        typeof error === "object" &&
-        "code" in error &&
-        error.code === "ENOENT"
-      ) {
+      if (isRecord(error) && error.code === "ENOENT") {
         return { exists: false };
       }
       throw error;
     }
   }
-  return asFileStat(
-    await callHost("file.stat", { path: absolutePath }, signal),
-  );
+  const value = await callJupyterHost("file.stat", { path: absolutePath }, signal);
+  if (
+    !isRecord(value) ||
+    typeof value.exists !== "boolean" ||
+    (value.type !== undefined &&
+      value.type !== "file" &&
+      value.type !== "directory" &&
+      value.type !== "notebook") ||
+    (value.size !== undefined && typeof value.size !== "number")
+  ) {
+    throw new Error("The Jupyter host returned an invalid file stat");
+  }
+  return {
+    exists: value.exists,
+    type: value.type,
+    size: value.size,
+  };
 }
 
+/** Pi's bounded temporary output files live in the in-memory fs shim. */
 function isPiTemporaryPath(value: string): boolean {
   return value === "/tmp" || /^\/tmp\/pi-[^/]+$/.test(value);
 }
 
-function asFileStat(value: unknown): IFileStat {
-  if (!value || typeof value !== "object") {
-    throw new Error("The Jupyter host returned an invalid file stat");
-  }
-  const stat = value as Partial<IFileStat>;
-  if (
-    typeof stat.exists !== "boolean" ||
-    (stat.type !== undefined &&
-      stat.type !== "file" &&
-      stat.type !== "directory" &&
-      stat.type !== "notebook") ||
-    (stat.size !== undefined && typeof stat.size !== "number")
-  ) {
-    throw new Error("The Jupyter host returned an invalid file stat");
-  }
-  return {
-    exists: stat.exists,
-    type: stat.type,
-    size: stat.size,
-  };
-}
-
-function asFileRead(value: unknown): IFileRead {
-  if (!value || typeof value !== "object") {
-    throw new Error("The Jupyter host returned invalid file contents");
-  }
-  const result = value as Partial<IFileRead>;
-  if (
-    typeof result.content !== "string" ||
-    (result.encoding !== "utf8" && result.encoding !== "base64")
-  ) {
-    throw new Error("The Jupyter host returned invalid file contents");
-  }
-  return { content: result.content, encoding: result.encoding };
-}
-
-function asStringArray(value: unknown): string[] {
-  if (
-    !Array.isArray(value) ||
-    !value.every((entry) => typeof entry === "string")
-  ) {
-    throw new Error("The Jupyter host returned an invalid directory listing");
-  }
-  return value;
-}
-
 function asCockleResult(value: unknown): ICockleResult {
-  if (!value || typeof value !== "object") {
-    throw new Error("The cockle shell returned an invalid result");
-  }
-  const result = value as Partial<ICockleResult>;
   if (
-    (result.status !== "ok" &&
-      result.status !== "error" &&
-      result.status !== "timeout") ||
-    typeof result.output !== "string" ||
-    (typeof result.exitCode !== "number" && result.exitCode !== null) ||
-    typeof result.message !== "string"
+    !isRecord(value) ||
+    (value.status !== "ok" &&
+      value.status !== "error" &&
+      value.status !== "timeout") ||
+    typeof value.output !== "string" ||
+    (typeof value.exitCode !== "number" && value.exitCode !== null) ||
+    typeof value.message !== "string"
   ) {
     throw new Error("The cockle shell returned an invalid result");
   }
   return {
-    status: result.status,
-    output: result.output,
-    exitCode: result.exitCode,
-    message: result.message,
+    status: value.status,
+    output: value.output,
+    exitCode: value.exitCode,
+    message: value.message,
   };
-}
-
-export async function callHost(
-  method: string,
-  args: unknown,
-  signal?: AbortSignal,
-): Promise<unknown> {
-  const host = (
-    globalThis as typeof globalThis & {
-      JupyterKernelHost?: IHostApi;
-    }
-  ).JupyterKernelHost;
-  if (!host) {
-    throw new Error(
-      "The JavaScript kernel host bridge is unavailable. Enable the JavaScript kernel host-tools extension.",
-    );
-  }
-  return host.call(HOST_ID, method, args, signal);
 }
 
 function imageMime(file: string): string | undefined {

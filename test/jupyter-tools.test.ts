@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import type {
   ReadToolInput,
   WriteToolInput,
@@ -17,14 +25,14 @@ interface IHostApi {
 
 describe("createJupyterTools", () => {
   let originalHostApi: PropertyDescriptor | undefined;
-  let hostCall: ReturnType<typeof vi.fn>;
+  let hostCall: Mock<IHostApi["call"]>;
 
   beforeEach(() => {
     originalHostApi = Object.getOwnPropertyDescriptor(
       globalThis,
       "JupyterKernelHost",
     );
-    hostCall = vi.fn(async (_hostId: string, method: string) => {
+    hostCall = vi.fn<IHostApi["call"]>(async (_hostId, method) => {
       if (method === "file.stat") {
         return { exists: true, type: "file", size: 5 };
       }
@@ -204,5 +212,86 @@ describe("createJupyterTools", () => {
         context,
       ),
     ).rejects.toThrow(/host bridge is unavailable/);
+  });
+  it("greps host files with globs, merged context, and skipped binaries", async () => {
+    const files: Record<string, { content: string; encoding?: string }> = {
+      "/drive/a.py": { content: "x = 1\r\ntodo one\r\ntodo two\r\nend" },
+      "/drive/b.txt": { content: "todo not a python file" },
+      "/drive/data.py": { content: "AAAA", encoding: "base64" },
+      "/drive/pkg/c.py": { content: "todo nested" },
+    };
+    const directories: Record<string, string[]> = {
+      "/drive": ["a.py", "b.txt", "data.py", "pkg"],
+      "/drive/pkg": ["c.py"],
+    };
+    hostCall.mockImplementation(async (_hostId, method, args) => {
+      const path = (args as { path: string }).path;
+      if (method === "file.stat") {
+        return path in directories
+          ? { exists: true, type: "directory" }
+          : path in files
+            ? { exists: true, type: "file", size: files[path].content.length }
+            : { exists: false };
+      }
+      if (method === "file.list") {
+        return directories[path];
+      }
+      if (method === "file.read") {
+        return { encoding: "utf8", ...files[path] };
+      }
+      throw new Error(`Unexpected ${method}`);
+    });
+    const grep = createJupyterTools({ includeShell: false }).find(
+      (tool) => tool.name === "grep",
+    )!;
+
+    const result = await grep.execute(
+      "grep-1",
+      { pattern: "TODO", ignoreCase: true, glob: "./*.py", context: 1 } as never,
+      undefined,
+      undefined,
+      { cwd: "/drive" } as never,
+    );
+
+    expect(result.content[0]).toEqual({
+      type: "text",
+      text: [
+        "a.py-1- x = 1",
+        "a.py:2: todo one",
+        "a.py:3: todo two",
+        "a.py-4- end",
+        "pkg/c.py:1: todo nested",
+        "",
+        "[1 large or binary files skipped]",
+      ].join("\n"),
+    });
+    expect(hostCall).not.toHaveBeenCalledWith(
+      "jupyter-host",
+      "file.read",
+      { path: "/drive/b.txt" },
+      undefined,
+    );
+  });
+
+  it("strips terminal escapes from shell output and reports shell errors", async () => {
+    hostCall.mockResolvedValueOnce({
+      status: "error",
+      output: "\x1b[31mfailed\x1b[0m",
+      exitCode: null,
+      message: "cockle: command not found",
+    });
+    const bash = createJupyterTools().find((tool) => tool.name === "bash")!;
+
+    const result = await bash.execute(
+      "bash-1",
+      { command: "missing" } as never,
+      undefined,
+      undefined,
+      { cwd: "/drive" } as never,
+    );
+
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain("failed\ncockle: command not found");
+    expect(text).not.toContain("\x1b");
   });
 });
