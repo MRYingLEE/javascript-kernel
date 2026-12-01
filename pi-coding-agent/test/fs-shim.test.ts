@@ -64,4 +64,32 @@ describe('browser fs shim temporary output', () => {
       fs.promises.writeFile('/home/user/forbidden', 'no')
     ).rejects.toMatchObject({ code: 'EROFS' });
   });
+
+  it('rejects directory and removal writes with EROFS instead of missing exports', () => {
+    const source = readFileSync(
+      new URL('../src/shims/fs.cjs', import.meta.url),
+      'utf8'
+    );
+    const sandbox: Record<string, unknown> = {
+      module: { exports: {} },
+      require: createRequire(import.meta.url),
+      __PI_FILES__: { '/pi/package.json': '{}' },
+      TextEncoder,
+      TextDecoder,
+      Uint8Array,
+      ArrayBuffer,
+      URL,
+      queueMicrotask
+    };
+    runInNewContext(source, sandbox);
+    const fs = (sandbox.module as { exports: Record<string, unknown> }).exports;
+    const mkdirSync = fs.mkdirSync as (path: string) => void;
+    let error: unknown;
+    try {
+      mkdirSync('/.pi/agent');
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({ code: 'EROFS' });
+  });
 });
