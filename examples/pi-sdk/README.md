@@ -8,35 +8,45 @@ The runtime example shows how to build a recreate function that closes over proc
 
 | File | Description |
 |------|-------------|
-| `01-minimal.ts` | Simplest usage with all defaults |
-| `02-custom-model.ts` | Select model and thinking level |
-| `03-custom-prompt.ts` | Replace or modify system prompt |
-| `04-skills.ts` | Discover, filter, or replace skills |
-| `05-tools.ts` | Built-in tool allowlists |
-| `06-extensions.ts` | Logging, blocking, result modification |
-| `07-context-files.ts` | AGENTS.md context files |
-| `08-prompt-templates.ts` | File-based prompt templates |
-| `09-api-keys-and-oauth.ts` | API key resolution, OAuth config |
-| `10-settings.ts` | Override compaction, retry, terminal settings |
-| `11-sessions.ts` | In-memory, persistent, continue, list sessions |
-| `12-full-control.ts` | Replace everything, no discovery |
-| `13-session-runtime.ts` | Manage runtime-backed session replacement |
-| `14-codemode-mcp.ts` | Add the `codemode`, `tool_search`, and MCP extensions |
+| `01-minimal.ipynb` | Simplest usage with all defaults |
+| `02-custom-model.ipynb` | Select model and thinking level |
+| `03-custom-prompt.ipynb` | Replace or modify system prompt |
+| `04-skills.ipynb` | Discover, filter, or replace skills |
+| `05-tools.ipynb` | Built-in tool allowlists |
+| `06-extensions.ipynb` | Logging, blocking, result modification |
+| `07-context-files.ipynb` | AGENTS.md context files |
+| `08-prompt-templates.ipynb` | File-based prompt templates |
+| `09-api-keys-and-oauth.ipynb` | API key resolution, OAuth config |
+| `10-settings.ipynb` | Override compaction, retry, terminal settings |
+| `11-sessions.ipynb` | In-memory sessions, session info |
+| `12-full-control.ipynb` | Replace everything, no discovery |
+| `13-session-runtime.ipynb` | Manage runtime-backed session replacement |
+| `14-codemode-mcp.ipynb` | Add the `codemode`, `tool_search`, and MCP extensions |
 
-## Running
+The original TypeScript examples ran under Node. The notebooks run in the JupyterLite
+site built from this repository. Each notebook loads the shared [pi-init.js](./pi-init.js)
+in its first code cell, and the rest of the cells are the original example code.
 
-The examples import `@earendil-works/pi-coding-agent`, which is installed in
-`pi-coding-agent/`. Node resolves imports from the file's own folder, so run a
-copy from inside the package (each example also needs credentials for the model
-provider it uses):
+## Running in JupyterLite
 
-```bash
-cd pi-coding-agent
-npm ci
-cp ../examples/pi-sdk/01-minimal.ts ./run-example.ts
-node run-example.ts
-rm run-example.ts
-```
+1. Build the test site (see the root README).
+2. Open `pi-sdk/01-minimal.ipynb` in JupyterLite and run the first code cell (`NN-init`).
+   It loads `pi-init.js`. If `/drive/api_key.txt` does not exist, a dialog asks for the
+   Agnes API key. Each page load asks again.
+3. Run the example cell.
+
+Browser differences from the Node examples:
+
+- Examples 02 and 12 use the Agnes model `agnes-3.0-flash`.
+- File tools (`read`, `write`, `edit`, `ls`, `find`, `grep`) work on `/drive/pi-sdk`.
+  The `bash` tool runs through the `jupyterlite-terminal` extension. Each shell command
+  asks for approval first.
+- Node built-ins are not available. Sessions use `SessionManager.inMemory()`, so the
+  disk-backed `create`, `continueRecent`, `list`, and `open` calls are replaced. Example
+  10 still prints a warning that it cannot flush settings to disk.
+- Example 14 registers `codemode` and `tool_search` as active tools. Running `codemode`
+  fails in the browser, because the QuickJS WASM module is resolved with Node's
+  `createRequire`.
 
 ## Quick Reference
 
