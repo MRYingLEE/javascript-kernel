@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: main
+    branches: pi-agent-now
   pull_request:
     branches: '*'
 
