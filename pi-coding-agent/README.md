@@ -299,6 +299,8 @@ MIME types instead.
 
 ## Development
 
+Run these commands from the `pi-coding-agent/` directory.
+
 ```bash
 npm install
 npm run build          # dist/index.js, dist/index.d.ts, dist/THIRD-PARTY-LICENSES.txt
@@ -340,11 +342,13 @@ environment:
   the cockle shell commands used by `bash`. Without it the notebook's bash cell
   fails with `The JupyterLite cockle shell is unavailable`.
 - The JavaScript kernel wheel (`jupyterlite_javascript_kernel`), built from
-  the `javascript-kernel` repository.
+  the repository root, one directory above this package.
 
 ```sh
 python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0" jupyter-server jupyterlab-widgets
-python -m pip install /path/to/jupyterlite_javascript_kernel-*.whl
+# Run from pi-coding-agent/: builds the kernel wheel from the repository root (needs Node.js and Yarn).
+python -m pip wheel --no-deps -w /tmp/kernel-wheel ..
+python -m pip install /tmp/kernel-wheel/jupyterlite_javascript_kernel-*.whl
 jupyter lite build --output-dir /tmp/pi-site --contents /path/to/site-contents
 mkdir -p /tmp/pi-site/files/pi-coding-agent/dist
 cp dist/index.js /tmp/pi-site/files/pi-coding-agent/dist/
@@ -352,7 +356,7 @@ cp dist/index.js /tmp/pi-site/files/pi-coding-agent/dist/
 jupyter lite serve --output-dir=/tmp/pi-site --port=8891
 ```
 
-`site-contents` holds `pi-for-javascript-kernel/examples/` (the notebook and
+`site-contents` holds `pi-coding-agent/examples/` (the notebook and
 `api_key.txt`). `jupyter lite build` drops the `pi-coding-agent/` folder, so
 copy `dist/index.js` after the build as shown.
 
