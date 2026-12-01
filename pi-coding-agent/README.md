@@ -319,7 +319,7 @@ a shim.
 
 ## Manual integration test
 
-Open [the Pi tools test notebook](examples/pi-agent-tools-manual-test.ipynb)
+Open [the Pi tools test notebook](../examples/pi-agent-tools-manual-test.ipynb)
 in JupyterLite with the JavaScript kernel and host-tools extension enabled.
 It loads the locally built package from
 `/files/pi-coding-agent/dist/index.js`, so copy `dist/index.js` into that
@@ -328,7 +328,8 @@ URL must use the same hostname as the JupyterLite page (`localhost` and
 `127.0.0.1` are different browser origins). The notebook covers the host
 bridge, credentials, conversation state, file tools, shell approval,
 cancellation, and session cleanup. It reads the API key from
-`examples/api_key.txt` in the JupyterLite workspace when that file exists, and
+`api_key.txt` next to the notebook in the JupyterLite workspace when that file
+exists (the repository's `examples/api_key.txt`, which is gitignored), and
 otherwise requests it through the host's password dialog; the key is never
 entered into notebook source.
 
@@ -349,16 +350,18 @@ python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8
 # Run from pi-coding-agent/: builds the kernel wheel from the repository root (needs Node.js and Yarn).
 python -m pip wheel --no-deps -w /tmp/kernel-wheel ..
 python -m pip install /tmp/kernel-wheel/jupyterlite_javascript_kernel-*.whl
-jupyter lite build --output-dir /tmp/pi-site --contents /path/to/site-contents
+jupyter lite build --output-dir /tmp/pi-site --contents ../examples
 mkdir -p /tmp/pi-site/files/pi-coding-agent/dist
 cp dist/index.js /tmp/pi-site/files/pi-coding-agent/dist/
 # Start command (keep it running while testing; open http://localhost:8891/lab):
 jupyter lite serve --output-dir=/tmp/pi-site --port=8891
 ```
 
-`site-contents` holds `pi-coding-agent/examples/` (the notebook and
-`api_key.txt`). `jupyter lite build` drops the `pi-coding-agent/` folder, so
-copy `dist/index.js` after the build as shown.
+`--contents ../examples` is the repository's `examples/` folder, the same
+input CI uses. `jupyter lite build` does not include the `pi-coding-agent/`
+folder, so copy `dist/index.js` after the build as shown. The build copies all
+of `examples/`, including a local `api_key.txt` if one is present, so do not
+share the output of a build made while that file exists.
 
 ## License
 

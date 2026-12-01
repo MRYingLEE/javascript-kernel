@@ -25,9 +25,17 @@ The runtime example shows how to build a recreate function that closes over proc
 
 ## Running
 
+The examples import `@earendil-works/pi-coding-agent`, which is installed in
+`pi-coding-agent/`. Node resolves imports from the file's own folder, so run a
+copy from inside the package (each example also needs credentials for the model
+provider it uses):
+
 ```bash
-cd packages/coding-agent
-node examples/sdk/01-minimal.ts
+cd pi-coding-agent
+npm ci
+cp ../examples/pi-sdk/01-minimal.ts ./run-example.ts
+node run-example.ts
+rm run-example.ts
 ```
 
 ## Quick Reference

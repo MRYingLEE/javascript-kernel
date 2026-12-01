@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 describe('Pi tools manual-test notebook progress', () => {
   it('renders tool calls in a live, updating HTML widget', async () => {
     const notebookPath = fileURLToPath(
-      new URL('../examples/pi-agent-tools-manual-test.ipynb', import.meta.url)
+      new URL('../../examples/pi-agent-tools-manual-test.ipynb', import.meta.url)
     );
     const notebook = JSON.parse(await readFile(notebookPath, 'utf8'));
     const cell = notebook.cells.find(

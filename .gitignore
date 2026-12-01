@@ -126,3 +126,6 @@ _output
 
 /cockle-config.json
 /cockle_wasm_env/
+
+# Pi API key used by the manual test notebook (never commit)
+examples/api_key.txt

@@ -18,6 +18,7 @@ coverage
 docs/_build
 app/lab/extensions/
 pi-coding-agent/
+examples/pi-sdk/
 
 # jetbrains IDE stuff
 .idea/
