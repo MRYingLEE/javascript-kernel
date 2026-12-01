@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfigbase",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "types": ["jest"]
+  },
+  "include": ["src/**/*", "test/**/*"]
+}
