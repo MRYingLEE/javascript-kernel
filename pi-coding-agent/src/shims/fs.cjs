@@ -133,6 +133,23 @@ const sync = {
 };
 sync.realpathSync.native = sync.realpathSync;
 
+// The bundle copies named imports when it loads, so each write function Pi imports
+// must exist here, or the call fails with "is not a function" instead of EROFS.
+for (const name of [
+  'appendFileSync',
+  'chmodSync',
+  'copyFileSync',
+  'mkdirSync',
+  'mkdtempSync',
+  'renameSync',
+  'rmSync',
+  'unlinkSync'
+]) {
+  sync[name] = path => {
+    throw fsError('EROFS', name.replace(/Sync$/, ''), normalize(path));
+  };
+}
+
 function writeTemporaryFile(path, data, options = {}) {
   path = normalize(path);
   if (!isTemporaryPath(path)) {
