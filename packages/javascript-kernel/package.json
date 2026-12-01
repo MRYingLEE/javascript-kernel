@@ -8,7 +8,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/jupyterlite/javascript-kernel.git"
+    "url": "https://github.com/MRYingLEE/javascript-kernel.git"
   },
   "license": "BSD-3-Clause",
   "author": "JupyterLite Contributors",
