@@ -17,6 +17,7 @@ coverage
 *.bundle.js
 docs/_build
 app/lab/extensions/
+pi-coding-agent/
 
 # jetbrains IDE stuff
 .idea/
