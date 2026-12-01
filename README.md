@@ -80,8 +80,12 @@ caller is permitted to disclose. Cancel rejects with
 `Jupyter.WidgetInputCancelled`; malformed requests and frontend errors reject
 with `Jupyter.WidgetInputError`. The v1 protocol rejects widget references,
 binary data, unsafe integers, invalid Unicode and excessive nesting or size.
-Cancellation does not revert edits. Active interruption also requires a
-JupyterLite services build with the optional kernel interrupt hook.
+Requests for fields holding widget references or binary data are rejected
+before they are sent. Cancellation does not revert edits. Active interruption
+also requires a JupyterLite services build with the optional kernel interrupt
+hook. `packages/javascript-kernel/test/fixtures/widget-input-v1.json` is a
+copy of the cross-language conformance fixture kept in xeus-x
+(`test/wasm/fixtures/`); update it there first.
 
 ### Experimental A2UI form input
 
@@ -109,8 +113,9 @@ Number and slider fields resolve as numbers. Cancel (or Escape) rejects with
 `Jupyter.A2uiInputCancelled`; invalid forms and replies reject with
 `Jupyter.A2uiInputError`. `Jupyter.a2uiForm` builds the A2UI messages without
 showing them, and `Jupyter.a2uiInput` shows arbitrary A2UI v1.0 messages. The
-codec in `src/a2ui_input.ts` is generated from the common `@a2ui/form`
-package; update that package first when the protocol changes.
+codec in `src/a2ui_input.ts` is a hand-maintained copy of the common
+`@a2ui/form` package's protocol and builder; update that package first when
+the protocol changes, then copy the change here.
 
 ### Kernel startup extensions
 

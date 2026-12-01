@@ -1,6 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
+import { randomId } from '../random_id';
 import { DOMWidget } from './widget';
 
 /**
@@ -37,7 +38,7 @@ export class AnyWidget extends DOMWidget {
     return {
       ...super._defaults(),
       _view_count: null,
-      _anywidget_id: `javascript-kernel-${crypto.randomUUID()}`
+      _anywidget_id: `javascript-kernel-${randomId()}`
     };
   }
 }

@@ -1,0 +1,360 @@
+{
+  "description": "Conformance cases for the jupyterlite-widget-input v1 kernel helpers. The canonical copy is xeus-x test/wasm/fixtures/widget-input-v1.json; copy it unchanged to javascript-kernel and jupyterlite. Request cases build a widget with model_id '@MODEL_ID@' (or the implementation's own ID, substituted for '@MODEL_ID@') and the given state. pad_request_to appends 'a' to the prompt and pad_reply_to replaces '@PAD@' with 'a' until the UTF-8 size equals the target. Reply fields default to [\"value\"]. Implementations listed in skip do not run that case.",
+  "marker": "jupyterlite-widget-input:v1:",
+  "state": {
+    "value": 0,
+    "label": "x",
+    "layout": "IPY_MODEL_abc",
+    "children": ["IPY_MODEL_a"]
+  },
+  "requests": [
+    {
+      "name": "single field",
+      "fields": ["value"],
+      "prompt": "Submit widget input",
+      "request": "jupyterlite-widget-input:v1:{\"model_id\":\"@MODEL_ID@\",\"fields\":[\"value\"],\"prompt\":\"Submit widget input\"}"
+    },
+    {
+      "name": "field order and JSON escapes are preserved",
+      "fields": ["label", "value"],
+      "prompt": "a\"b\\c\nd\u00e9 \u2028 \u0001/",
+      "request": "jupyterlite-widget-input:v1:{\"model_id\":\"@MODEL_ID@\",\"fields\":[\"label\",\"value\"],\"prompt\":\"a\\\"b\\\\c\\nd\u00e9 \u2028 \\u0001/\"}"
+    },
+    {
+      "name": "request at the byte limit",
+      "fields": ["value"],
+      "prompt": "",
+      "pad_request_to": 8192
+    },
+    {
+      "name": "request over the byte limit",
+      "fields": ["value"],
+      "prompt": "",
+      "pad_request_to": 8193,
+      "error": true
+    },
+    {
+      "name": "no fields",
+      "fields": [],
+      "prompt": "",
+      "error": true
+    },
+    {
+      "name": "duplicate field",
+      "fields": ["value", "value"],
+      "prompt": "",
+      "error": true
+    },
+    {
+      "name": "protected field",
+      "fields": ["_esm"],
+      "prompt": "",
+      "error": true
+    },
+    {
+      "name": "field with trailing newline",
+      "fields": ["value\n"],
+      "prompt": "",
+      "error": true
+    },
+    {
+      "name": "field starting with a digit",
+      "fields": ["1value"],
+      "prompt": "",
+      "error": true
+    },
+    {
+      "name": "too many fields",
+      "fields": [
+        "f0",
+        "f1",
+        "f2",
+        "f3",
+        "f4",
+        "f5",
+        "f6",
+        "f7",
+        "f8",
+        "f9",
+        "f10",
+        "f11",
+        "f12",
+        "f13",
+        "f14",
+        "f15",
+        "f16",
+        "f17",
+        "f18",
+        "f19",
+        "f20",
+        "f21",
+        "f22",
+        "f23",
+        "f24",
+        "f25",
+        "f26",
+        "f27",
+        "f28",
+        "f29",
+        "f30",
+        "f31",
+        "f32"
+      ],
+      "prompt": "",
+      "error": true
+    },
+    {
+      "name": "non-string prompt",
+      "fields": ["value"],
+      "prompt": 1,
+      "error": true
+    },
+    {
+      "name": "prompt with a lone surrogate",
+      "fields": ["value"],
+      "prompt": "\ud800",
+      "error": true,
+      "skip": ["r"],
+      "skip_reason": "R strings cannot hold lone surrogates; jsonlite reads one as '?'"
+    },
+    {
+      "name": "unavailable field",
+      "fields": ["missing"],
+      "prompt": "",
+      "error": true,
+      "skip": ["r"],
+      "skip_reason": "the R helper receives only a model ID"
+    },
+    {
+      "name": "widget reference field",
+      "fields": ["layout"],
+      "prompt": "",
+      "error": true,
+      "skip": ["r"],
+      "skip_reason": "the R helper receives only a model ID"
+    },
+    {
+      "name": "widget reference list field",
+      "fields": ["children"],
+      "prompt": "",
+      "error": true,
+      "skip": ["r"],
+      "skip_reason": "the R helper receives only a model ID"
+    }
+  ],
+  "replies": [
+    {
+      "name": "snapshot",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":2}}",
+      "state": {
+        "value": 2
+      }
+    },
+    {
+      "name": "envelope key order",
+      "raw": "{\"state\":{\"value\":2},\"status\":\"ok\"}",
+      "state": {
+        "value": 2
+      }
+    },
+    {
+      "name": "two fields",
+      "fields": ["value", "label"],
+      "raw": "{\"status\":\"ok\",\"state\":{\"label\":\"two\",\"value\":2}}",
+      "state": {
+        "value": 2,
+        "label": "two"
+      }
+    },
+    {
+      "name": "nested JSON values",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":{\"a\":[1,2.5,true,null,\"x\"],\"b\":{\"c\":false}}}}",
+      "state": {
+        "value": {
+          "a": [1, 2.5, true, null, "x"],
+          "b": {
+            "c": false
+          }
+        }
+      }
+    },
+    {
+      "name": "escaped surrogate pair",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"\\u00e9\\ud83d\\ude00\"}}",
+      "state": {
+        "value": "\u00e9\ud83d\ude00"
+      }
+    },
+    {
+      "name": "escaped backslash before u",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"\\\\ud800\"}}",
+      "state": {
+        "value": "\\ud800"
+      }
+    },
+    {
+      "name": "largest safe integers",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":[9007199254740991,-9007199254740991,0.1]}}",
+      "state": {
+        "value": [9007199254740991, -9007199254740991, 0.1]
+      }
+    },
+    {
+      "name": "nesting at the depth limit",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]}}",
+      "kind": "ok"
+    },
+    {
+      "name": "reply at the byte limit",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"@PAD@\"}}",
+      "pad_reply_to": 65536,
+      "kind": "ok"
+    },
+    {
+      "name": "cancelled",
+      "raw": "{\"status\":\"cancelled\"}",
+      "kind": "cancelled"
+    },
+    {
+      "name": "frontend error",
+      "raw": "{\"status\":\"error\",\"code\":\"model_unavailable\"}",
+      "kind": "error"
+    },
+    {
+      "name": "reply over the byte limit",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"@PAD@\"}}",
+      "kind": "error",
+      "pad_reply_to": 65537
+    },
+    {
+      "name": "nesting over the depth limit",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]}}",
+      "kind": "error"
+    },
+    {
+      "name": "invalid error code",
+      "raw": "{\"status\":\"error\",\"code\":\"BAD\"}",
+      "kind": "error"
+    },
+    {
+      "name": "error without code",
+      "raw": "{\"status\":\"error\"}",
+      "kind": "error"
+    },
+    {
+      "name": "cancelled with extra key",
+      "raw": "{\"status\":\"cancelled\",\"extra\":0}",
+      "kind": "error"
+    },
+    {
+      "name": "ok with extra key",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":2},\"extra\":0}",
+      "kind": "error"
+    },
+    {
+      "name": "ok with code",
+      "raw": "{\"status\":\"ok\",\"code\":\"x\"}",
+      "kind": "error"
+    },
+    {
+      "name": "unknown status",
+      "raw": "{\"status\":\"done\",\"state\":{\"value\":2}}",
+      "kind": "error"
+    },
+    {
+      "name": "wrong field",
+      "raw": "{\"status\":\"ok\",\"state\":{\"other\":2}}",
+      "kind": "error"
+    },
+    {
+      "name": "extra field",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":2,\"other\":3}}",
+      "kind": "error"
+    },
+    {
+      "name": "empty state",
+      "raw": "{\"status\":\"ok\",\"state\":{}}",
+      "kind": "error"
+    },
+    {
+      "name": "array state",
+      "raw": "{\"status\":\"ok\",\"state\":[2]}",
+      "kind": "error"
+    },
+    {
+      "name": "array envelope",
+      "raw": "[]",
+      "kind": "error"
+    },
+    {
+      "name": "string envelope",
+      "raw": "\"ok\"",
+      "kind": "error"
+    },
+    {
+      "name": "invalid JSON",
+      "raw": "{",
+      "kind": "error"
+    },
+    {
+      "name": "empty reply",
+      "raw": "",
+      "kind": "error"
+    },
+    {
+      "name": "duplicate envelope key",
+      "raw": "{\"status\":\"ok\",\"status\":\"ok\",\"state\":{\"value\":2}}",
+      "kind": "error"
+    },
+    {
+      "name": "escaped duplicate state key",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":1,\"\\u0076alue\":2}}",
+      "kind": "error"
+    },
+    {
+      "name": "duplicate nested key",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":{\"a\":1,\"a\":2}}}",
+      "kind": "error"
+    },
+    {
+      "name": "widget reference",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"IPY_MODEL_x\"}}",
+      "kind": "error"
+    },
+    {
+      "name": "nested widget reference",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":[\"IPY_MODEL_x\"]}}",
+      "kind": "error"
+    },
+    {
+      "name": "lone high surrogate",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"\\ud800\"}}",
+      "kind": "error"
+    },
+    {
+      "name": "lone low surrogate",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"\\udc00\"}}",
+      "kind": "error"
+    },
+    {
+      "name": "reversed surrogate pair",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":\"\\ude00\\ud83d\"}}",
+      "kind": "error"
+    },
+    {
+      "name": "unsafe integer",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":9007199254740992}}",
+      "kind": "error"
+    },
+    {
+      "name": "large integer-valued float",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":1.5e300}}",
+      "kind": "error"
+    },
+    {
+      "name": "non-finite number",
+      "raw": "{\"status\":\"ok\",\"state\":{\"value\":1e400}}",
+      "kind": "error"
+    }
+  ]
+}

@@ -11,6 +11,32 @@ import { JavaScriptRuntimeEvaluator } from '../src/runtime_evaluator';
 import { CommManager } from '../src/comm';
 import { AnyWidget } from '../src/widgets';
 import type { RuntimeOutputMessage } from '../src/runtime_protocol';
+import { randomId } from '../src/random_id';
+import fixtureJson from './fixtures/widget-input-v1.json';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const fixture: any = fixtureJson;
+const runs = (testCase: { skip?: string[] }) =>
+  !testCase.skip?.includes('typescript');
+const bytes = (value: string) =>
+  [...value].reduce((size, char) => {
+    const code = char.codePointAt(0)!;
+    return size + (code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4);
+  }, 0);
+
+function withCrypto<T>(value: unknown, run: () => T): T {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value });
+  try {
+    return run();
+  } finally {
+    if (original) {
+      Object.defineProperty(globalThis, 'crypto', original);
+    } else {
+      Reflect.deleteProperty(globalThis, 'crypto');
+    }
+  }
+}
 
 describe('JavaScript widget input', () => {
   it('creates an anywidget comm, displays it and returns a frontend snapshot', async () => {
@@ -193,5 +219,92 @@ describe('JavaScript widget input', () => {
     expect(() => decodeWidgetInputReply(nested(16), ['value'])).toThrow(
       'deeply'
     );
+  });
+});
+
+// Cases shared with the xeus-x, Python and R helpers.
+describe('widget input v1 fixture', () => {
+  it('builds requests and rejects references and binary state', () => {
+    withCrypto({ randomUUID: () => 'model-1' }, () => {
+      const manager = new CommManager(() => {});
+      class BoundAnyWidget extends AnyWidget {}
+      BoundAnyWidget.setDefaultManager(manager);
+      try {
+        const widget = new BoundAnyWidget({
+          _esm: 'export default {}',
+          ...fixture.state
+        });
+        for (const testCase of fixture.requests.filter(runs)) {
+          const fields: string[] = testCase.fields;
+          let prompt: string = testCase.prompt;
+          if (testCase.pad_request_to !== undefined) {
+            const base = createWidgetInputRequest(widget, fields, prompt);
+            prompt += 'a'.repeat(testCase.pad_request_to - bytes(base));
+          }
+          if (testCase.error) {
+            expect(() =>
+              createWidgetInputRequest(widget, fields, prompt)
+            ).toThrow(WidgetInputError);
+            continue;
+          }
+          const request = createWidgetInputRequest(widget, fields, prompt);
+          if (testCase.request !== undefined) {
+            expect(request).toBe(
+              testCase.request.replace('@MODEL_ID@', widget.commId)
+            );
+          }
+          if (testCase.pad_request_to !== undefined) {
+            expect(bytes(request)).toBe(testCase.pad_request_to);
+          }
+        }
+        const binary = new BoundAnyWidget({
+          _esm: 'export default {}',
+          data: new Uint8Array([1])
+        });
+        expect(() => createWidgetInputRequest(binary, ['data'], '')).toThrow(
+          'binary buffers'
+        );
+      } finally {
+        manager.dispose();
+      }
+    });
+  });
+
+  it('decodes replies', () => {
+    for (const testCase of fixture.replies.filter(runs)) {
+      let raw: string = testCase.raw;
+      if (testCase.pad_reply_to !== undefined) {
+        const fill = testCase.pad_reply_to - bytes(raw) + '@PAD@'.length;
+        raw = raw.replace('@PAD@', 'a'.repeat(fill));
+      }
+      const fields: string[] = testCase.fields ?? ['value'];
+      const kind: string = testCase.kind ?? 'ok';
+      let outcome = 'ok';
+      let state: unknown;
+      try {
+        state = decodeWidgetInputReply(raw, fields);
+      } catch (error) {
+        outcome =
+          error instanceof WidgetInputCancelled
+            ? 'cancelled'
+            : error instanceof WidgetInputError
+              ? 'error'
+              : 'unexpected';
+      }
+      expect([testCase.name, outcome]).toEqual([testCase.name, kind]);
+      if (testCase.state !== undefined) {
+        expect([testCase.name, state]).toEqual([testCase.name, testCase.state]);
+      }
+    }
+  });
+});
+
+describe('randomId', () => {
+  it('falls back when crypto.randomUUID is unavailable', () => {
+    withCrypto({}, () => {
+      expect(randomId()).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      );
+    });
   });
 });

@@ -1,7 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
-import type { Widget } from './widgets';
+import { Widget } from './widgets';
 
 const MARKER = 'jupyterlite-widget-input:v1:';
 const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,127}(?![\s\S])/;
@@ -45,6 +45,32 @@ function utf8Size(value: string): number {
   return bytes;
 }
 
+// A reply would reject these values only after the user submits.
+function isUnsupportedState(value: unknown, depth: number): boolean {
+  if (depth > MAX_DEPTH) {
+    return false;
+  }
+  if (typeof value === 'string') {
+    return value.startsWith('IPY_MODEL_');
+  }
+  if (
+    value instanceof Widget ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.some(item => isUnsupportedState(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value).some(item =>
+      isUnsupportedState(item, depth + 1)
+    );
+  }
+  return false;
+}
+
 /** Build the bounded v1 request for selected widget fields. */
 export function createWidgetInputRequest(
   widget: Widget,
@@ -60,6 +86,11 @@ export function createWidgetInputRequest(
     fields.some(field => !widget.has(field))
   ) {
     throw new WidgetInputError('Invalid or unavailable widget fields');
+  }
+  if (fields.some(field => isUnsupportedState(widget.get(field), 0))) {
+    throw new WidgetInputError(
+      'Widget references and binary buffers are not supported'
+    );
   }
   if (
     typeof widget.commId !== 'string' ||

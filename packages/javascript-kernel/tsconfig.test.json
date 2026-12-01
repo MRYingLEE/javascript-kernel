@@ -5,5 +5,5 @@
     "rootDir": ".",
     "types": ["jest"]
   },
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["src/**/*", "test/**/*", "test/fixtures/*.json"]
 }

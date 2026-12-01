@@ -4,6 +4,7 @@
 import type { KernelMessage } from '@jupyterlab/services';
 import { JavaScriptExecutor } from './executor';
 import { normalizeError } from './errors';
+import { randomId } from './random_id';
 import { CommManager } from './comm';
 import type { CommTargetHandler } from './comm';
 import type { RuntimeOutputHandler } from './runtime_protocol';
@@ -188,7 +189,7 @@ export class JavaScriptRuntimeEvaluator {
       );
     }
     const parentMessageId = context.parentMessageId;
-    const requestId = crypto.randomUUID();
+    const requestId = randomId();
     return new Promise<string>((resolve, reject) => {
       this._pendingInputs.set(requestId, { resolve, reject });
       try {

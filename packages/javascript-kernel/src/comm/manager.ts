@@ -1,6 +1,7 @@
 // Copyright (c) Jupyter Development Team.
 // Distributed under the terms of the Modified BSD License.
 
+import { randomId } from '../random_id';
 import type { RuntimeOutputHandler } from '../runtime_protocol';
 
 /**
@@ -51,7 +52,7 @@ export class CommManager {
     buffers?: ArrayBuffer[],
     commId?: string
   ): IComm {
-    const id = commId ?? crypto.randomUUID();
+    const id = commId ?? randomId();
     const comm = this._createComm(id, targetName);
     this._comms.set(id, comm);
 
