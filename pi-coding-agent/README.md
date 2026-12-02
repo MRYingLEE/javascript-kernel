@@ -45,7 +45,7 @@ confines workspace operations.
 
 ### Upstream SDK behavior
 
-The package targets Pi coding-agent 1.6.1. Pi's SDK documentation describes a
+The package targets Pi coding-agent 1.7.0. Pi's SDK documentation describes a
 Node.js or Bun process rather than browser support. The lower-level `pi-ai`
 package documents browser use, while coding-agent imports Node APIs; this
 package bundles it with shims. Bedrock and OAuth login remain Node-only, and
