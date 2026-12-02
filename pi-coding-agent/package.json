@@ -26,8 +26,8 @@
     "prepublishOnly": "npm run build && npm run typecheck && npm test && npm run test:browser"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": "1.6.1",
-    "@earendil-works/pi-coding-agent": "1.6.1"
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-ai": {
@@ -38,8 +38,8 @@
     }
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.6.1",
-    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "buffer": "^6.0.3",
     "esbuild": "^0.28.2",
     "events": "^3.3.0",
