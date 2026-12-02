@@ -5,6 +5,8 @@
 
 A JavaScript kernel for JupyterLite.
 
+This repository was inspired by [jupyter-ai-pi-lite](https://github.com/jupyter-ai-contrib/jupyter-ai-pi-lite).
+
 ![a screenshot showing a notebook with the JavaScript kernel in JupyterLite](https://github.com/jupyterlite/javascript-kernel/assets/591645/c9085a6e-452e-4f77-8553-36133ee32389)
 
 ## Requirements
@@ -254,6 +256,74 @@ Disable iframe mode:
   }
 }
 ```
+
+## JupyterLab command host
+
+The JavaScript kernel extension registers the `jupyter-ai-command-tools` host
+handler, which notebook code reaches through `JupyterKernelHost.call`. It lets
+a kernel discover and run JupyterLab commands:
+
+- `commands.discover` takes `{ query }` and returns the matching command `id`s
+  with their `label`, `caption`, and `args`. Every word of `query` must appear
+  in the id, label, or caption.
+- `commands.execute` takes `{ commandId, args }`. It shows a dialog with the
+  command and its arguments, and runs the command only if the user clicks
+  Allow. Cancelling rejects the call. The result is returned as JSON.
+
+```javascript
+const found = await JupyterKernelHost.call(
+  'jupyter-ai-command-tools',
+  'commands.discover',
+  { query: 'kernel' }
+);
+await JupyterKernelHost.call('jupyter-ai-command-tools', 'commands.execute', {
+  commandId: 'jupyterlab-ai-commands:list-kernels',
+  args: {}
+});
+```
+
+The handler exposes every command that JupyterLab has registered. The Pi
+notebook in `pi-coding-agent/` uses the `jupyterlab-ai-commands:*`
+commands, so install the `jupyterlab_ai_commands` extension as well. This was
+tested with `jupyterlab-ai-commands` 0.2.1 on JupyterLab 4.6 in JupyterLite
+0.8.7. To turn the handler off, add
+`@jupyterlite/javascript-kernel-extension:command-tools` to
+`disabledExtensions`.
+
+## Test site with a Pyodide kernel
+
+To test the JavaScript kernel next to Python, add the Pyodide kernel to the
+JupyterLite test site. Install it in the same environment that builds the
+site, pinned to the `jupyterlite-core` version:
+
+```bash
+pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0"
+```
+
+The `jupyterlite-terminal` extension provides the shell command that the Pi
+`bash` tool uses in the browser. The `build_lite` job in
+`.github/workflows/build.yml` installs the same packages, so the deployed test
+site includes the Pyodide kernel.
+
+Then build the site with `yarn run build:test-site` (it runs
+`jupyter lite build` with `examples/` and stages the Pi bundle, see
+[Pi coding agent](#pi-coding-agent)) and serve it with `jupyter lite serve`.
+The Pyodide runtime (v314.0.6) loads from the jsDelivr
+CDN in the browser, so the browser needs network access to start a Python
+kernel.
+
+## Pi coding agent
+
+`pi-coding-agent/` is the browser build of the
+[Pi coding agent SDK](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/sdk.md)
+for this kernel. It was merged from the `pi-for-javascript-kernel` repository
+with its history. It has its own npm toolchain (`npm ci`, `npm test`,
+`npm run build`) and its own [README](pi-coding-agent/README.md). Its manual
+test notebook is [examples/pi-agent-tools-manual-test.ipynb](examples/pi-agent-tools-manual-test.ipynb),
+and the SDK examples are in [examples/pi-sdk/](examples/pi-sdk/). Its files
+are Apache-2.0 (see `pi-coding-agent/LICENSE`); the kernel code stays
+BSD-3-Clause. The kernel's Lerna, Yarn, and Python build do not touch this
+folder, and its Prettier and ESLint runs skip it.
 
 ## Contributing
 
