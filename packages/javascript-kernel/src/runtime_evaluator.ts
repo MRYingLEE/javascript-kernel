@@ -193,13 +193,36 @@ export class JavaScriptRuntimeEvaluator {
       return Promise.reject(error);
     }
     if (signal?.aborted) {
-      return Promise.reject(signal.reason ?? new Error('Input request aborted'));
+      return Promise.reject(
+        signal.reason ?? new Error('Input request aborted')
+      );
     }
     const parentMessageId = context.parentMessageId;
     const requestId = randomId();
     return new Promise<string>((resolve, reject) => {
-      const onAbort = () => this.cancelInput(requestId, 'aborted');
+      const onAbort = async () => {
+        if (this.cancelInput(requestId, 'aborted')) {
+          try {
+            await this._onOutput({
+              type: 'input_aborted',
+              requestId,
+              parentMessageId
+            });
+          } catch (error) {
+            console.error(
+              '[javascript-kernel] Could not notify input abort:',
+              error
+            );
+          }
+        }
+      };
       const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      const onOutputError = (error: unknown) => {
+        if (this._pendingInputs.delete(requestId)) {
+          cleanup();
+          reject(error);
+        }
+      };
       this._pendingInputs.set(requestId, {
         resolve: value => {
           cleanup();
@@ -212,7 +235,7 @@ export class JavaScriptRuntimeEvaluator {
       });
       signal?.addEventListener('abort', onAbort, { once: true });
       if (signal?.aborted) {
-        onAbort();
+        void onAbort();
       }
       if (!this._pendingInputs.has(requestId)) {
         return;
@@ -225,14 +248,9 @@ export class JavaScriptRuntimeEvaluator {
             parentMessageId,
             content: { prompt, password }
           })
-        ).catch(error => {
-          if (this._pendingInputs.delete(requestId)) {
-            reject(error);
-          }
-        });
+        ).catch(onOutputError);
       } catch (error) {
-        this._pendingInputs.delete(requestId);
-        reject(error);
+        onOutputError(error);
       }
     });
   }

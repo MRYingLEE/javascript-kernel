@@ -65,7 +65,10 @@ export function createRemoteRuntimeApi(
         globalScope,
         executor,
         onOutput: message => {
-          if (message.type === 'input_request') {
+          if (
+            message.type === 'input_request' ||
+            message.type === 'input_aborted'
+          ) {
             return Promise.resolve(onOutput(makeCloneSafe(message)));
           }
           emitOutput(onOutput, message);

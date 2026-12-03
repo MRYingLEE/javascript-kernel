@@ -1,6 +1,6 @@
 # Design: `a2ui_form` Pi tool
 
-Status: final, implementation complete
+Status: implemented with the limitations in section 16
 Package: `@jupyterlite/pi-coding-agent` (`javascript-kernel/pi-coding-agent`)
 
 ## 1. Summary
@@ -8,16 +8,16 @@ Package: `@jupyterlite/pi-coding-agent` (`javascript-kernel/pi-coding-agent`)
 Add a Pi agent tool, `a2ui_form`, that shows a model-generated A2UI form and returns the user's reply as
 the tool result. The tool waits until the user submits, cancels, or Pi aborts the call.
 
-v1 ships the tool contract, result mapping, a display **port**, and one real adapter. The adapter is the
-JavaScript kernel's `Jupyter.a2uiInput` (sync mode). When no adapter is available, the tool returns
-`display_unavailable`. The xeus-x adapter, with sync and async modes, comes later behind the same port.
+v1 ships the tool contract, result mapping, and a display seam. The default adapter uses the
+JavaScript kernel's `Jupyter.a2uiInput`, or the xeus-x global as a sync-only fallback. When neither
+global is available, the tool returns `display_unavailable`. Async requires an injected adapter.
 
 ## 2. Context
 
 - **Runtime.** `pi-coding-agent` bundles the Pi SDK as one self-contained ESM file for the JavaScript
   kernel. A notebook cell creates a session and awaits `session.prompt()` ([README](../../README.md)).
   Tools run in the same realm, while that cell is executing. Tools are added through `customTools`.
-  `src/jupyter-tools.ts` shows the pattern: `defineTool` with typebox schemas, and host calls through
+  `src/jupyter-tools.ts` shows the pattern: `defineTool` with JSON Schema, and host calls through
   `src/host.ts` (`callHost`).
 - **Kernel API.** The kernel README (`javascript-kernel/README.md`, "Experimental A2UI form input")
   documents `Jupyter.a2uiInput(messages, {prompt, submit, cancel})`. It resolves with
@@ -58,7 +58,7 @@ Non-goals (v1)
 
 Name: `a2ui_form`. `executionMode: "sequential"` (section 8).
 
-Parameters (typebox, `additionalProperties: false`, same style as `jupyter-tools.ts`):
+Parameters (JSON Schema, `additionalProperties: false`, same style as `jupyter-tools.ts`):
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
@@ -66,14 +66,14 @@ Parameters (typebox, `additionalProperties: false`, same style as `jupyter-tools
 | `prompt` | string, up to 200 characters | no | Label shown with the form. The tool always adds the prefix `Agent form: ` (section 10), and uses `Agent form` alone when `prompt` is omitted. |
 | `submit` | array of action names, 1 to 16, unique | no, default `["submit"]` | Actions that submit the form. |
 | `cancel` | array of action names, 0 to 16, unique | no, default `["cancel"]` | Actions that cancel the form. `[]` removes cancel and Escape. Must not overlap `submit`. |
-| `mode` | `"sync"` or `"async"` | no, default `"sync"` | Present **only when the adapter supports async**, which means xeus-x. The schema is built from `display.modes`, so the model never sees an option it cannot use. |
+| `mode` | `"sync"` or `"async"` | no | Present only when an injected adapter supports async. The schema lists the adapter's supported modes and defaults to `sync` if supported, otherwise `async`. |
 
-Action names match `^[A-Za-z][A-Za-z0-9_.:-]{0,127}$` (typebox `pattern`). The model names the actions.
+Action names match `^[A-Za-z][A-Za-z0-9_.:-]{0,127}$`. The model names the actions.
 A button whose `action.event.name` is in `submit` or `cancel` ends the form. Escape cancels when
 `cancel` is non-empty. Other actions are ignored.
 
-Pi validates arguments against this schema before `execute` runs (`validateToolArguments` in
-pi-agent-core). Failures become Pi error results and never reach the tool. Rules the schema cannot
+Pi validates arguments against this schema before `execute` runs (`pi-agent-core` calls
+`validateToolArguments`). Failures become Pi error results and never reach the tool. Rules the schema cannot
 express, such as message sequence, `submit`/`cancel` overlap, and byte or depth limits, are checked by
 the kernel codec. The tool maps those errors to `invalid_arguments` (section 7).
 
@@ -100,13 +100,14 @@ The tool does not throw, except to let Pi's own abort handling run (section 8).
 
 1. Pi validates the arguments and calls `execute(toolCallId, params, signal)`.
 2. The tool resolves the display adapter (section 6). If none is available, it returns
-   `display_unavailable`. If `mode` is unsupported (only possible if the schema and adapter disagree), it
-   returns `mode_unsupported`.
+   `display_unavailable`. A direct call using an unsupported mode, or an adapter with no supported
+   modes, returns `mode_unsupported`.
 3. The tool takes the per-realm form slot for the mode (section 8). If the slot is full, it returns
    `form_busy`.
 4. The tool calls `display.show(messages, {prompt, submit, cancel, mode, signal})`, with the labelled
    prompt (section 10), and races the call against `signal`.
-5. The tool maps the outcome to the result (section 7), releases the slot, and returns.
+5. The tool maps the outcome to the result (section 7). The slot is released when `show()` settles,
+   even if the tool already returned on abort.
 
 ## 6. Display port
 
@@ -116,7 +117,8 @@ interface IA2uiFormDisplay {
   readonly modes: readonly ("sync" | "async")[];
   /**
    * Show the form. Resolve with the submitted result. Reject with an error named
-   * `A2uiInputCancelled` on cancel, `A2uiInputError` on protocol errors, or the abort reason.
+   * `A2uiInputCancelled` on cancel or `A2uiInputError` on protocol errors.
+   * Honor `signal` if possible and settle only once this request no longer owns the display slot.
    */
   show(messages: readonly unknown[], options: IA2uiFormShowOptions): Promise<A2uiInputResult>;
 }
@@ -139,14 +141,13 @@ later):
 | Adapter | Detect | `modes` | Calls |
 | --- | --- | --- | --- |
 | JavaScript kernel (v1 default) | `typeof globalThis.Jupyter?.a2uiInput === "function"` | `["sync"]` | `Jupyter.a2uiInput(messages, {prompt, submit, cancel, signal})` |
-| xeus-x (migration) | `typeof globalThis.a2uiInput === "function"` and no `Jupyter.a2uiInput` | `["sync", "async"]` | `a2uiInput(messages, {prompt, submit, cancel, mode, signal})` |
+| xeus-x (default fallback) | `typeof globalThis.a2uiInput === "function"` and no `Jupyter.a2uiInput` | `["sync"]` | `a2uiInput(messages, {prompt, submit, cancel, mode: "sync", signal})` |
 | Unavailable | neither | `[]` | `display_unavailable` |
 | Test fake | injected | any | canned result or error |
 
 `createA2uiFormTool({display?})` accepts an injected adapter for tests and embedders. The default adapter
-is the detection above. Because the `mode` field depends on `modes`, a detecting default adapter declares
-`["sync"]` in the schema. An embedder that knows it runs in xeus-x injects the xeus-x adapter, and the
-schema then includes `mode`.
+is the detection above. Its interface is sync-only so the schema stays valid even if the runtime
+becomes available after tool creation. An embedder that wants async injects an adapter that declares it.
 
 The JavaScript kernel and xeus-x globals take the same arguments and return the same shape. The port is
 the only seam between them. Tool schema, result mapping, and tests do not change.
@@ -160,7 +161,7 @@ the only seam between them. Tool schema, result mapping, and tests do not change
 | `invalid_arguments` | Kernel request validation failed (sequence, overlap, depth, Unicode, size) | `isError`, with the codec message |
 | `request_too_large` | Request above 262144 bytes | `isError`. The message tells the model to shrink the form. |
 | `form_busy` | The form slot for the mode is full (section 8) | `isError` |
-| `aborted` | Pi aborted the call | Abort path (section 8) |
+| — | Pi aborted the call | Throws to Pi's abort path; no tool-specific code (section 8) |
 | `reply_invalid` | Reply rejected: bad JSON, duplicate keys, action not in `submit`, too large or too deep | `isError` |
 | `reply_error` | The frontend replied `{"status":"error","code"}`. `protocolCode` is one of `invalid_request`, `owner_unavailable`, `render_failed`, `invalid_state`. | `isError` |
 | `input_failed` | Anything else, for example `Input reply failed`, `Execution interrupted`, or `Runtime disposed` | `isError`, with the message |
@@ -168,9 +169,8 @@ the only seam between them. Tool schema, result mapping, and tests do not change
 
 Codes are lowercase snake_case, matching the kernel codec.
 
-**Codec change (required).** `A2uiInputError` cannot tell the tool which phase failed today, because
-every codec error is the same class with a free-text message. Add two optional fields, set where the
-codec throws:
+**Codec interface.** `A2uiInputError` carries two fields so the tool can identify the failure phase
+without matching message text:
 
 ```ts
 class A2uiInputError extends Error {
@@ -181,12 +181,10 @@ class A2uiInputError extends Error {
 
 Mapping: `invalid_request` to `invalid_arguments`, `request_too_large` to `request_too_large`,
 `invalid_reply` to `reply_invalid`, and `frontend_error` to `reply_error` with `protocolCode = code`. An
-`A2uiInputError` without `reason` (an older kernel) maps to `input_failed`. Make the change in
-`@a2ui/form` first, then refresh the JavaScript kernel and xeus-x copies (enriched-input.md,
-Implementation).
+`A2uiInputError` without `reason` (an older kernel) maps to `input_failed`.
 
-**Stdin unavailable.** `_requestInput` rejects with a plain `Error`. Give it a stable name, for example
-`InputUnavailableError`, so the tool can map it to `display_unavailable` without matching message text.
+**Stdin unavailable.** `_requestInput` rejects with a plain `Error` named `InputUnavailableError`, so
+the tool can map it to `display_unavailable` without matching message text.
 
 ## 8. Cancellation, abort, and concurrency
 
@@ -200,19 +198,20 @@ removed instead of waiting for the cell to end:
 
 - **JavaScript kernel.** `a2uiInput` (and `a2uiFormInput` and `input`, for symmetry) accept
   `options.signal`. `_requestInput(prompt, password, signal?)` calls the existing
-  `cancelInput(requestId, "aborted")` on abort, which deletes that `_pendingInputs` entry. It does not
-  use `interrupt()`, because that clears every pending input and would cancel other agents' forms.
+  `cancelInput(requestId, "aborted")` on abort, which deletes that evaluator entry, then notifies the
+  kernel to drop the matching stdin reply route. It does not use `interrupt()`, which would cancel
+  every pending input.
 - **xeus-x async.** `a2uiInput` passes `signal` to `a2uiInputAsync`, and abort calls `surface.close()`.
 - **xeus-x sync.** Abort cannot take effect: `globalThis.input(request)` blocks the JavaScript thread, so
   no abort handler runs until the user replies. Pi streaming and widget comms also stop while it blocks.
   When the xeus-x adapter lands, it should use async by default when Pi runs there (section 15).
-- **Older kernels.** Both runtimes currently ignore an unknown `signal` option. The JavaScript kernel's
-  `_a2uiOptions` passes options through, and xeus-x drops the `rest` keys it does not read. The tool
-  still settles at once. The request stays pending until the user answers or the cell ends.
+- **Adapters without abort support.** The tool still settles at once, but the pending display keeps
+  its slot until the user answers or the execution ends and `show()` settles. This prevents a second
+  form from opening in its place while the first is still pending.
 
 **Frontend dismiss (gap).** No protocol message tells the sync frontend to close a form the kernel has
-cancelled. An aborted sync form can stay visible. A late submit is dropped, because `replyInput` returns
-`false` for an unknown request id. See section 16.
+cancelled. An aborted sync form can stay visible. The kernel drops late replies for the aborted
+request. See section 16.
 
 **Concurrency.**
 
@@ -288,7 +287,7 @@ documentation cannot drift from the protocol.
 | Module | Source | Use |
 | --- | --- | --- |
 | Validation, limits, request and reply codec | kernel `a2ui_input.ts`, through `Jupyter.a2uiInput` | Called at run time. Not imported, not copied. |
-| `defineTool` and the typebox pattern; `isRecord`, `errorMessage` | `pi-coding-agent/src/jupyter-tools.ts`, `src/host.ts` | Tool definition and helpers. |
+| `defineTool` and the JSON Schema pattern; `isRecord`, `errorMessage` | `pi-coding-agent/src/jupyter-tools.ts`, `src/host.ts` | Tool definition and helpers. |
 | Strict schemas, `UiError`-style codes | pi-a2ui `extension.ts`, `src/protocol.ts` | Schema strictness and error vocabulary. |
 | Graceful unavailability and the `{content, details}` result | aethon `agent/a2ui-tools.ts` | Unavailable adapter and result helper. |
 
@@ -328,18 +327,18 @@ adapter unless noted.
   `A2uiInputError` maps to `input_failed`.
 - Unavailable: with no `Jupyter.a2uiInput` and no `a2uiInput` global, the result is
   `display_unavailable`.
-- Abort: aborting a pending call settles it at once, passes `signal` to the adapter, and a later fake
-  resolve has no effect.
+- Abort: aborting a pending call settles it at once and passes `signal` to the adapter. The slot is
+  reusable once the adapter settles, whether it rejects promptly or finishes later.
 - Busy: two concurrent sync calls from two tool instances. The second gets `form_busy`, which shows the
   slot is per realm. Async calls up to the cap succeed, and the next gets `form_busy`.
-- Schema: with `modes: ["sync"]` the schema has no `mode`. With `["sync", "async"]` it does.
+- Schema: a sync-only adapter has no `mode` field. An async-only adapter defaults to async.
 - Label: the adapter receives `Agent form: <prompt>`, or `Agent form` when `prompt` is omitted.
 - The model-guidance example (section 9) is accepted by `createA2uiInputRequest`.
 
-Kernel-side tests (in `javascript-kernel`): `signal` cancels only its own request id, and the new
-`reason` values. Browser end to end: extend `npm run test:browser`, or the existing
-`ipywidgets/ui-tests/tests/a2ui-input-lite.test.ts`, with one agent run that submits and one that
-cancels.
+Kernel-side tests (in `javascript-kernel`): `signal` cancels only its own request and the kernel drops
+only that reply route; the codec reports stable `reason` values. `npm run test:browser` verifies submit
+and cancel with a mocked provider and kernel input in page and worker. Testing the full path through
+the notebook's A2UI stdin renderer remains a follow-up.
 
 ## 15. Migration to xeus-x
 
@@ -348,9 +347,9 @@ The tool contract does not change. Only the adapter does.
 1. **Same realm (preferred).** If Pi runs inside xeus-x's JavaScript runtime, the xeus-x adapter calls
    `globalThis.a2uiInput` directly. No new cell and no host call are needed. The agent's cell is the
    running cell.
-2. **Mode default.** Use `async` by default in xeus-x. Sync blocks the JavaScript thread, which stalls
-   Pi's streaming and makes abort impossible (section 8). Keep `sync` for frontends without the
-   ipywidgets A2UI surface.
+2. **Mode default.** Inject an async-only adapter to default to async in xeus-x. An adapter exposing
+   both modes defaults to sync; request `mode: "async"` to avoid blocking the JavaScript thread
+   (section 8). Keep sync for frontends without the ipywidgets A2UI surface.
 3. **Cross-kernel (fallback, for testing).** If Pi stays in the JavaScript kernel and the form must show
    in a xeus-x cell, an adapter can run `a2uiInput` there through `execute-in-kernel` on the command
    host. This relies on `execute-in-kernel` returning the cell's value, which has been reported but not
@@ -368,8 +367,7 @@ Decided:
 3. **v1 adapter.** `Jupyter.a2uiInput` from the JavaScript kernel, falling back to `display_unavailable`.
 4. **Errors.** `isError: true` results with the code in `details`. A cancel is not an error.
 5. **Abort.** The tool settles at once. The kernel's per-request `signal` cleans up. Never `interrupt()`.
-6. **Modes.** `sync` everywhere. `async` only where the adapter supports it, which means xeus-x, and it
-   is the preferred default there.
+6. **Modes.** The default adapter is sync-only. Async is available through an injected adapter.
 7. **Async cap.** 16 open async forms per realm (section 8).
 8. **Agent label.** The tool adds the `Agent form: ` prefix to every prompt (section 10).
 9. **Testing scope.** The missing capability handshake and the unverified cross-kernel path are

@@ -20,6 +20,7 @@ export interface IA2uiFormShowOptions {
 
 export interface IA2uiFormDisplay {
   readonly modes: readonly ("sync" | "async")[];
+  /** Settle only when the display no longer owns the form slot, including on abort. */
   show(
     messages: readonly unknown[],
     options: IA2uiFormShowOptions,
@@ -148,12 +149,13 @@ function globalA2uiInput(): {
 
 function getDefaultDisplay(): IA2uiFormDisplay | undefined {
   const runtime = globalA2uiInput();
-  const javascriptInput = runtime.Jupyter?.a2uiInput;
+  const jupyter = runtime.Jupyter;
+  const javascriptInput = jupyter?.a2uiInput;
   if (typeof javascriptInput === "function") {
     return {
-      modes: ["sync"],
+      modes: DEFAULT_MODES,
       show: (messages, options) =>
-        javascriptInput(messages, {
+        javascriptInput.call(jupyter, messages, {
           prompt: options.prompt,
           submit: options.submit,
           cancel: options.cancel,
@@ -165,9 +167,9 @@ function getDefaultDisplay(): IA2uiFormDisplay | undefined {
   const xeusInput = runtime.a2uiInput;
   if (typeof xeusInput === "function") {
     return {
-      modes: ["sync", "async"],
+      modes: DEFAULT_MODES,
       show: (messages, options) =>
-        xeusInput(messages, {
+        xeusInput.call(runtime, messages, {
           prompt: options.prompt,
           submit: options.submit,
           cancel: options.cancel,
@@ -315,7 +317,9 @@ function raceWithAbort<T>(
 export function createA2uiFormTool(
   options: A2uiFormToolOptions = {},
 ): ToolDefinition {
-  const schemaModes = options.display?.modes ?? DEFAULT_MODES;
+  const adapter = options.display;
+  const modes = [...(adapter?.modes ?? DEFAULT_MODES)];
+  const defaultMode = modes.includes("sync") ? "sync" : modes[0];
   const properties: Record<string, unknown> = {
     messages: {
       type: "array",
@@ -341,11 +345,11 @@ export function createA2uiFormTool(
       default: ["cancel"],
     },
   };
-  if (schemaModes.includes("async")) {
+  if (modes.includes("async")) {
     properties.mode = {
       type: "string",
-      enum: schemaModes,
-      default: "sync",
+      enum: modes,
+      default: defaultMode,
     };
   }
 
@@ -365,8 +369,9 @@ export function createA2uiFormTool(
     } as ToolDefinition["parameters"],
     executionMode: "sequential",
     async execute(_toolCallId, rawParams, signal) {
+      throwIfAborted(signal);
       const params = rawParams as A2uiFormToolParams;
-      const display = options.display ?? getDefaultDisplay();
+      const display = adapter ?? getDefaultDisplay();
       if (!display) {
         return errorResult(
           "display_unavailable",
@@ -374,15 +379,16 @@ export function createA2uiFormTool(
         );
       }
 
-      const mode = params.mode ?? "sync";
-      if (!display.modes.includes(mode)) {
+      const mode = params.mode ?? defaultMode;
+      if (!mode || !modes.includes(mode)) {
         return errorResult(
           "mode_unsupported",
-          `The A2UI display does not support ${mode} mode.`,
+          mode
+            ? `The A2UI display does not support ${mode} mode.`
+            : "The A2UI display does not support any form mode.",
         );
       }
 
-      throwIfAborted(signal);
       const release = acquireFormSlot(mode);
       if (!release) {
         return errorResult(
@@ -391,19 +397,26 @@ export function createA2uiFormTool(
         );
       }
 
+      // Aborting Pi's wait must not release a slot the adapter still owns.
+      const shown = (async () => {
+        try {
+          return await display.show(params.messages, {
+            prompt:
+              params.prompt === undefined
+                ? "Agent form"
+                : `Agent form: ${params.prompt}`,
+            submit: params.submit ?? ["submit"],
+            cancel: params.cancel ?? ["cancel"],
+            mode,
+            signal,
+          });
+        } finally {
+          release();
+        }
+      })();
       try {
-        const prompt =
-          params.prompt === undefined
-            ? "Agent form"
-            : `Agent form: ${params.prompt}`;
-        const shown = display.show(params.messages, {
-          prompt,
-          submit: params.submit ?? ["submit"],
-          cancel: params.cancel ?? ["cancel"],
-          mode,
-          signal,
-        });
         const result = await raceWithAbort(shown, signal);
+        throwIfAborted(signal);
         return {
           content: [
             {
@@ -427,8 +440,6 @@ export function createA2uiFormTool(
           throw signal.reason ?? error;
         }
         return mapInputError(error);
-      } finally {
-        release();
       }
     },
   }) as ToolDefinition;

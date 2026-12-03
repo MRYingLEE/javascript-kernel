@@ -148,12 +148,43 @@ describe("createA2uiFormTool", () => {
     });
   });
 
-  it("settles on abort, passes the signal, and ignores a late reply", async () => {
+  it("aborts Pi's wait but holds the slot until a legacy display settles", async () => {
     let resolveForm!: (result: IA2uiInputResult) => void;
     const display = fakeDisplay(
       () =>
         new Promise(resolve => {
           resolveForm = resolve;
+        }),
+    );
+    const tool = createA2uiFormTool({ display });
+    const controller = new AbortController();
+    const pending = execute(tool, params, controller.signal);
+    controller.abort(new Error("Pi stopped the call"));
+
+    await expect(pending).rejects.toThrow("Pi stopped the call");
+    expect(display.show).toHaveBeenCalledWith(
+      params.messages,
+      expect.objectContaining({ signal: controller.signal }),
+    );
+    const nextTool = createA2uiFormTool({ display: fakeDisplay() });
+    expect(await execute(nextTool)).toMatchObject({
+      isError: true,
+      details: { code: "form_busy" },
+    });
+    resolveForm(submitted);
+    await Promise.resolve();
+    expect(await execute(nextTool)).toMatchObject({
+      details: { status: "submitted" },
+    });
+  });
+
+  it("releases the slot when a display honors abort by rejecting", async () => {
+    const display = fakeDisplay(
+      (_messages, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
         }),
     );
     const controller = new AbortController();
@@ -163,13 +194,10 @@ describe("createA2uiFormTool", () => {
       controller.signal,
     );
     controller.abort(new Error("Pi stopped the call"));
-
     await expect(pending).rejects.toThrow("Pi stopped the call");
-    expect(display.show).toHaveBeenCalledWith(
-      params.messages,
-      expect.objectContaining({ signal: controller.signal }),
-    );
-    resolveForm(submitted);
+    expect(
+      await execute(createA2uiFormTool({ display: fakeDisplay() })),
+    ).toMatchObject({ details: { status: "submitted" } });
   });
 
   it("shares the sync slot across tool instances", async () => {
@@ -224,6 +252,47 @@ describe("createA2uiFormTool", () => {
 
     expect(syncSchema.properties).not.toHaveProperty("mode");
     expect(asyncSchema.properties).toHaveProperty("mode");
+  });
+
+  it("uses the only supported mode when an async-only display is injected", async () => {
+    const display = fakeDisplay(async () => submitted, ["async"]);
+    const tool = createA2uiFormTool({ display });
+
+    expect(tool.parameters).toMatchObject({
+      properties: { mode: { enum: ["async"], default: "async" } },
+    });
+    expect(await execute(tool)).toMatchObject({
+      details: { status: "submitted" },
+    });
+    expect(display.show).toHaveBeenCalledWith(
+      params.messages,
+      expect.objectContaining({ mode: "async" }),
+    );
+  });
+
+  it("resolves the JavaScript kernel at call time and preserves its receiver", async () => {
+    Reflect.deleteProperty(globalThis, "Jupyter");
+    const tool = createA2uiFormTool();
+    const fallback = vi.fn(async () => submitted);
+    const jupyter = {
+      async a2uiInput() {
+        expect(this).toBe(jupyter);
+        return submitted;
+      },
+    };
+    Object.defineProperty(globalThis, "Jupyter", {
+      configurable: true,
+      value: jupyter,
+    });
+    Object.defineProperty(globalThis, "a2uiInput", {
+      configurable: true,
+      value: fallback,
+    });
+
+    expect(await execute(tool)).toMatchObject({
+      details: { status: "submitted" },
+    });
+    expect(fallback).not.toHaveBeenCalled();
   });
 
   it("shares the documented A2UI example with the kernel codec", () => {

@@ -468,6 +468,17 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
       case 'input_request':
         this._sendInputRequest(message);
         break;
+      case 'input_aborted':
+        for (const [id, input] of this._pendingInputs) {
+          if (
+            input.requestId === message.requestId &&
+            input.executionId === message.parentMessageId
+          ) {
+            this._pendingInputs.delete(id);
+            break;
+          }
+        }
+        break;
       case 'display_data':
         this.displayData(message.bundle, parentHeader);
         break;

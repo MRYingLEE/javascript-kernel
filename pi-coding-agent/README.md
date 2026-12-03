@@ -331,6 +331,9 @@ execution's stdin channel, so the cell must await `session.prompt()` until the
 agent run finishes; returning early ends the execution and makes form input
 unavailable. Agent-authored forms are sent to the model provider with the
 user's answers, so never enter passwords, API keys, or other secrets in them.
+Stopping Pi ends the tool call immediately. An aborted stdin form can remain
+visible until the cell ends; replies to it are discarded. The frontend needs
+the A2UI stdin bridge to render the form instead of a plain text prompt.
 
 ## Development
 

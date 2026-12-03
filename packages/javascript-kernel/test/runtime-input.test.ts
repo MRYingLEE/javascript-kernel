@@ -101,6 +101,13 @@ describe('JavaScript runtime stdin', () => {
 
     controller.abort();
 
+    expect(output.filter(message => message.type === 'input_aborted')).toEqual([
+      {
+        type: 'input_aborted',
+        requestId: requests[0].requestId,
+        parentMessageId: 'execute-id'
+      }
+    ]);
     expect(evaluator.replyInput(requests[0].requestId, 'late')).toBe(false);
     expect(evaluator.replyInput(requests[1].requestId, 'answer')).toBe(true);
     expect((await execution).status).toBe('ok');

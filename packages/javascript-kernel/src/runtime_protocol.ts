@@ -24,6 +24,11 @@ export type RuntimeOutputMessage =
       content: KernelMessage.IInputRequestMsg['content'];
     }
   | {
+      type: 'input_aborted';
+      requestId: string;
+      parentMessageId: string;
+    }
+  | {
       type: 'display_data';
       bundle: KernelMessage.IDisplayDataMsg['content'];
     }

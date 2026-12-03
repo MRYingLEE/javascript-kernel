@@ -46,7 +46,7 @@ describe('JavaScript kernel stdin routing', () => {
     }
   });
 
-  it('accepts only a reply for the originating request and session', async () => {
+  it('accepts only replies for pending requests in the originating session', async () => {
     const { KernelMessage: messages } = await import('@jupyterlab/services');
     const { JavaScriptKernel } = await import('../src/kernel');
     class TestKernel extends JavaScriptKernel {
@@ -90,24 +90,33 @@ describe('JavaScript kernel stdin routing', () => {
       parentMessageId: execute.header.msg_id,
       content: { prompt: 'value', password: false }
     });
-    const request = sent.find(
-      (message): message is KernelMessage.IInputRequestMsg =>
-        messages.isInputRequestMsg(message)
-    );
-    if (!request) {
+    kernel.emit({
+      type: 'input_request',
+      requestId: 'aborted-input',
+      parentMessageId: execute.header.msg_id,
+      content: { prompt: 'aborted', password: false }
+    });
+    const [request, aborted] = sent.filter(messages.isInputRequestMsg);
+    if (!request || !aborted) {
       throw new Error('Input request missing');
     }
     expect(request.parent_header).toEqual(execute.header);
-    const reply = (session: string) =>
+    const reply = (session: string, input = request) =>
       messages.createMessage<KernelMessage.IInputReplyMsg>({
         channel: 'stdin',
         msgType: 'input_reply',
         session,
-        parentHeader: request.header,
+        parentHeader: input.header,
         content: { status: 'ok', value: 'answer' }
       });
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const countBeforeReply = sent.length;
+    kernel.emit({
+      type: 'input_aborted',
+      requestId: 'aborted-input',
+      parentMessageId: execute.header.msg_id
+    });
+    await kernel.handleMessage(reply('client', aborted));
     await kernel.handleMessage(reply('other'));
     expect(backend.replyInput).not.toHaveBeenCalled();
     await kernel.handleMessage(reply('client'));
