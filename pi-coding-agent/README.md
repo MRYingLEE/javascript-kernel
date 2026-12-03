@@ -319,6 +319,13 @@ try {
 }
 ```
 
+The tool description is included in its tool schema. To make it explicit in
+the system prompt as well, create the tool once, append its `description` with
+`DefaultResourceLoader.appendSystemPromptOverride`, and pass both the tool and
+loader when creating the session. This must happen before the session is
+created; the focused manual notebook demonstrates the pattern while keeping
+other resource loading disabled.
+
 Run the notebook cell with `allow_stdin: true`. The form uses the active
 execution's stdin channel, so the cell must await `session.prompt()` until the
 agent run finishes; returning early ends the execution and makes form input
@@ -361,6 +368,11 @@ exists (the repository's `examples/api_key.txt`, which is gitignored), and
 otherwise requests it through the host's password dialog; the key is never
 entered into notebook source.
 
+For a focused interactive form check, open
+[the A2UI form test notebook](../examples/pi-agent-a2ui-form-manual-test.ipynb).
+It exercises a real `a2ui_form` call, submission, and cancellation without
+adding the form tool to the broader tools test session.
+
 The test site needs these dependencies, installed in the same Python
 environment:
 
@@ -372,17 +384,30 @@ environment:
   fails with `The JupyterLite cockle shell is unavailable`.
 - The JavaScript kernel wheel (`jupyterlite_javascript_kernel`), built from
   the repository root, one directory above this package.
+- The `jupyterlab-widgets` extension must come from the sibling
+  [`ipywidgets` checkout](../../ipywidgets/python/jupyterlab_widgets), which
+  contains the JupyterLite A2UI stdin renderer; the PyPI wheel does not include
+  this bridge.
 
 ```sh
-python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0" jupyter-server jupyterlab-widgets
-# Run from the repository root: builds the kernel wheel (needs Node.js and Yarn).
+python -m pip install "jupyterlite-core==0.8.7" "jupyterlite-pyodide-kernel==0.8.7" "jupyterlite-terminal==1.8.0" jupyter-server
+# Run from the repository root with the sibling ipywidgets checkout available.
+python -m pip wheel --no-deps -w /tmp/widgets-wheel ../ipywidgets/python/jupyterlab_widgets
+python -m pip install --force-reinstall /tmp/widgets-wheel/jupyterlab_widgets-*.whl
+# Run from the repository root. Rebuild the runtime first; the wheel build can
+# reuse existing labextension files and otherwise package a stale kernel.
+yarn run build:prod
 python -m pip wheel --no-deps -w /tmp/kernel-wheel .
 python -m pip install /tmp/kernel-wheel/jupyterlite_javascript_kernel-*.whl
 # Builds this bundle, the site from examples/, and stages the bundle in the site.
 yarn run build:test-site /tmp/pi-site
-# Start command (keep it running while testing; open http://localhost:8891/lab):
-jupyter lite serve --output-dir=/tmp/pi-site --port=8891
+# Serve the already-built static site (keep it running while testing).
+python -m http.server 8891 --bind 127.0.0.1 --directory /tmp/pi-site
 ```
+
+Open
+`http://127.0.0.1:8891/lab/index.html?path=pi-agent-a2ui-form-manual-test.ipynb`
+for the focused A2UI form check.
 
 `scripts/build-test-site.sh` runs `jupyter lite build --contents examples`,
 the same `examples/` input CI uses, and then copies `dist/index.js` into
