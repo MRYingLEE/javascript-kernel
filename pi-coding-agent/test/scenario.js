@@ -1,5 +1,6 @@
 // Runs in a page or a module worker; mirrors the README usage example.
 import {
+  createA2uiFormTool,
   createAgentSession,
   defineTool,
   InMemoryCredentialStore,
@@ -61,6 +62,35 @@ export async function run() {
     };
   } finally {
     unsubscribe();
+    session.dispose();
+  }
+}
+
+export async function runA2uiForm(outcome) {
+  const modelRuntime = await ModelRuntime.create({
+    credentials: new InMemoryCredentialStore(),
+    modelsPath: null
+  });
+  await modelRuntime.setRuntimeApiKey('anthropic', 'test-key');
+  const display = {
+    modes: ['sync'],
+    async show() {
+      if (outcome === 'cancel') {
+        const error = new Error('A2UI input cancelled');
+        error.name = 'A2uiInputCancelled';
+        throw error;
+      }
+      return { action: 'submit', context: {}, data: { name: 'Ada' } };
+    }
+  };
+  const { session } = await createAgentSession({
+    modelRuntime,
+    customTools: [createA2uiFormTool({ display })]
+  });
+  try {
+    await session.prompt(`Run the A2UI ${outcome} test`);
+    return session.getLastAssistantText();
+  } finally {
     session.dispose();
   }
 }

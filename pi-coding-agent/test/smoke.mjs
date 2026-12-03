@@ -92,6 +92,17 @@ async function route(context) {
       : undefined;
     const blocks = toolResult
       ? [{ type: 'text', text: `Tool said ${JSON.stringify(toolResult.content)}` }]
+      : body.tools?.some(tool => tool.name === 'a2ui_form')
+        ? [{
+            type: 'tool_use',
+            name: 'a2ui_form',
+            input: {
+              messages: [{
+                version: '1.0',
+                createSurface: { surfaceId: 'form', dataModel: { name: '' } }
+              }]
+            }
+          }]
       : body.messages.some(message => message.role === 'assistant')
         ? [{ type: 'text', text: `Seen ${body.messages.length} messages` }]
         : [{ type: 'tool_use', name: 'echo', input: { text: 'hello' } }];
@@ -103,13 +114,19 @@ async function route(context) {
 }
 
 const PAGE = `
-  const { run, runWithoutCredentials } = await import('${ORIGIN}/test/scenario.js');
-  return { ...(await run()), noCredentials: await runWithoutCredentials() };
+  const { run, runA2uiForm, runWithoutCredentials } = await import('${ORIGIN}/test/scenario.js');
+  return {
+    ...(await run()),
+    a2uiSubmit: await runA2uiForm('submit'),
+    a2uiCancel: await runA2uiForm('cancel'),
+    noCredentials: await runWithoutCredentials()
+  };
 `;
 
 const WORKER = `
-  const source = "import { run, runWithoutCredentials } from '${ORIGIN}/test/scenario.js';" +
-    "(async () => ({ ...(await run()), noCredentials: await runWithoutCredentials() }))()" +
+  const source = "import { run, runA2uiForm, runWithoutCredentials } from '${ORIGIN}/test/scenario.js';" +
+    "(async () => ({ ...(await run()), a2uiSubmit: await runA2uiForm('submit'), " +
+    "a2uiCancel: await runA2uiForm('cancel'), noCredentials: await runWithoutCredentials() }))()" +
     ".then(r => postMessage({ r }), e => postMessage({ e: String(e?.stack ?? e) }));";
   const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   const worker = new Worker(url, { type: 'module' });
@@ -140,12 +157,17 @@ try {
         'only custom tools': JSON.stringify(result.activeTools) === '["echo"]',
         'tool ran': result.toolEnded && result.first.includes('echo:hello'),
         'context kept': /^Seen \d+ messages$/.test(result.second) &&
-          requests.at(-1).messages.some(message => JSON.stringify(message).includes('echo:hello')),
+          requests.some(request =>
+            request.messages.some(message => JSON.stringify(message).includes('echo:hello'))),
         'agent_settled seen': result.settled,
         'abort stops a hanging request': result.abortMs < 3000 && result.lastStopReason === 'aborted',
         'missing credentials are visible':
           result.noCredentials.outcome.startsWith('rejected') &&
           Boolean(result.noCredentials.modelFallbackMessage),
+        'A2UI form submit reaches the model':
+          result.a2uiSubmit.includes('Ada') && result.a2uiSubmit.includes('submit'),
+        'A2UI form cancel is normal':
+          result.a2uiCancel.includes('cancelled the form'),
         // Pi adds a deferred placeholder that the model can never call.
         'only echo sent to provider':
           requests[0].tools.filter(tool => !tool.defer_loading).map(tool => tool.name).join() === 'echo'
