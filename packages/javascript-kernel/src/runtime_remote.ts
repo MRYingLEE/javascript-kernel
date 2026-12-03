@@ -5,6 +5,8 @@ import { JavaScriptRuntimeEvaluator } from './runtime_evaluator';
 import type { JavaScriptExecutor } from './executor';
 import type {
   IRemoteRuntimeApi,
+  RuntimeHostCall,
+  RuntimeHostCallCancel,
   RuntimeOutputMessage
 } from './runtime_protocol';
 
@@ -16,6 +18,20 @@ export function createRemoteRuntimeApi(
   executor?: JavaScriptExecutor
 ): IRemoteRuntimeApi {
   let evaluator: JavaScriptRuntimeEvaluator | null = null;
+  let hostApi: { call: RuntimeHostApi['call'] } | null = null;
+  let previousHostApi: PropertyDescriptor | undefined;
+
+  const restoreHostApi = (): void => {
+    if (hostApi && globalScope.JupyterKernelHost === hostApi) {
+      if (previousHostApi) {
+        Object.defineProperty(globalScope, 'JupyterKernelHost', previousHostApi);
+      } else {
+        delete globalScope.JupyterKernelHost;
+      }
+    }
+    hostApi = null;
+    previousHostApi = undefined;
+  };
 
   const ensureEvaluator = (): JavaScriptRuntimeEvaluator => {
     if (!evaluator) {
@@ -36,11 +52,14 @@ export function createRemoteRuntimeApi(
   return {
     async initialize(
       options: Parameters<IRemoteRuntimeApi['initialize']>[0],
-      onOutput: Parameters<IRemoteRuntimeApi['initialize']>[1]
+      onOutput: Parameters<IRemoteRuntimeApi['initialize']>[1],
+      onHostCall: RuntimeHostCall,
+      onHostCallCancel: RuntimeHostCallCancel
     ): Promise<void> {
       if (typeof options.baseUrl !== 'string') {
         throw new Error('Runtime baseUrl is required');
       }
+      restoreHostApi();
       evaluator?.dispose();
       evaluator = new JavaScriptRuntimeEvaluator({
         globalScope,
@@ -51,6 +70,20 @@ export function createRemoteRuntimeApi(
           }
           emitOutput(onOutput, message);
         }
+      });
+      previousHostApi = Object.getOwnPropertyDescriptor(
+        globalScope,
+        'JupyterKernelHost'
+      );
+      hostApi = {
+        call: async (hostId, method, args, signal) =>
+          callHost(onHostCall, onHostCallCancel, hostId, method, args, signal)
+      };
+      Object.defineProperty(globalScope, 'JupyterKernelHost', {
+        configurable: true,
+        enumerable: false,
+        writable: false,
+        value: hostApi
       });
     },
 
@@ -153,8 +186,59 @@ export function createRemoteRuntimeApi(
     async dispose(): Promise<void> {
       evaluator?.dispose();
       evaluator = null;
+      restoreHostApi();
     }
   };
+}
+
+interface RuntimeHostApi {
+  call(
+    hostId: string,
+    method: string,
+    args?: unknown,
+    signal?: AbortSignal
+  ): Promise<unknown>;
+}
+
+async function callHost(
+  onHostCall: RuntimeHostCall,
+  onHostCallCancel: RuntimeHostCallCancel,
+  hostId: string,
+  method: string,
+  args: unknown,
+  signal?: AbortSignal
+): Promise<unknown> {
+  if (!hostId || !method) {
+    throw new Error('A host id and method are required');
+  }
+  if (signal?.aborted) {
+    throw signal.reason ?? new Error('Host call aborted');
+  }
+  const requestId = crypto.randomUUID();
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (!signal) {
+      return;
+    }
+    onAbort = () => {
+      onHostCallCancel(requestId);
+      reject(signal.reason ?? new Error('Host call aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) {
+      onAbort();
+    }
+  });
+  try {
+    return await Promise.race([
+      onHostCall(requestId, hostId, method, args),
+      aborted
+    ]);
+  } finally {
+    if (onAbort) {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
 }
 
 /**

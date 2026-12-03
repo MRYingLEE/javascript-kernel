@@ -6,3 +6,5 @@ node_modules
 jupyterlite_javascript_kernel
 .venv
 docs
+pi-coding-agent/
+examples/pi-sdk/

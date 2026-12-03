@@ -33,7 +33,7 @@ jobs:
     - name: Build the extension
       run: |
         set -eux
-        python -m pip install .[test]
+        python -m pip install ".[dev]"
 
         jupyter labextension list
         jupyter labextension list 2>&1 | grep -ie "@jupyterlite/javascript-kernel.*OK"
@@ -107,12 +107,22 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: extension-artifacts
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: pi-coding-agent/package-lock.json
+      - name: Install the Pi coding agent dependencies
+        working-directory: pi-coding-agent
+        run: npm ci
       - name: Install the dependencies
         run: |
-          python -m pip install --pre jupyterlite-core jupyter-server jupyterlab-widgets jupyterlite_javascript_kernel*.whl
+          python -m pip install --pre jupyterlite-core jupyterlite-pyodide-kernel jupyter-server jupyterlab-widgets jupyterlite-terminal jupyterlite_javascript_kernel*.whl
       - name: Build the JupyterLite site
         run: |
-          jupyter lite build --output-dir dist --contents examples
+          # Also builds and stages the Pi bundle that the Pi notebook imports.
+          bash scripts/build-test-site.sh dist
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

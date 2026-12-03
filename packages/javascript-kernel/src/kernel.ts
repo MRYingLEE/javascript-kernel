@@ -45,6 +45,11 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
     if (this._activeExecution) {
       this._activeExecution.interrupted = true;
     }
+    for (const { controller } of this._activeHostCalls.values()) {
+      controller.abort(new Error('JavaScript kernel disposed'));
+    }
+    this._activeHostCalls.clear();
+    this._hostCallHandlers.clear();
     this._backend.dispose();
     this._runtimeReadyContext = null;
     this._appliedStartupExtensions.clear();
@@ -381,7 +386,9 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
     const options = {
       onOutput: (message: RuntimeOutputMessage) => {
         this.processRuntimeMessage(message);
-      }
+      },
+      onHostCall: this._invokeHostCall,
+      onHostCallCancel: this._cancelHostCall
     };
 
     if (runtimeMode === 'worker') {
@@ -405,7 +412,11 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
                 target.exportName
               );
             },
-            unregisterCommTarget: context.unregisterCommTarget
+            unregisterCommTarget: context.unregisterCommTarget,
+            registerHostCallHandler: (hostId, handler) =>
+              this._registerHostCallHandler(hostId, handler),
+            unregisterHostCallHandler: hostId =>
+              this._unregisterHostCallHandler(hostId)
           });
         }
       });
@@ -434,7 +445,11 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
               target.exportName
             );
           },
-          unregisterCommTarget: context.unregisterCommTarget
+          unregisterCommTarget: context.unregisterCommTarget,
+          registerHostCallHandler: (hostId, handler) =>
+            this._registerHostCallHandler(hostId, handler),
+          unregisterHostCallHandler: hostId =>
+            this._unregisterHostCallHandler(hostId)
         });
       }
     });
@@ -626,6 +641,54 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
     this._appliedStartupExtensions.add(extension.id);
   }
 
+  private _registerHostCallHandler(
+    hostId: string,
+    handler: JavaScriptKernel.HostCallHandler
+  ): void {
+    if (!hostId || this._hostCallHandlers.has(hostId)) {
+      throw new Error(`Host call handler "${hostId}" is already registered`);
+    }
+    this._hostCallHandlers.set(hostId, handler);
+  }
+
+  private _unregisterHostCallHandler(hostId: string): void {
+    this._hostCallHandlers.delete(hostId);
+    for (const [requestId, active] of this._activeHostCalls) {
+      if (active.hostId === hostId) {
+        active.controller.abort(new Error(`Host call handler "${hostId}" removed`));
+        this._activeHostCalls.delete(requestId);
+      }
+    }
+  }
+
+  private _invokeHostCall = async (
+    requestId: string,
+    hostId: string,
+    method: string,
+    args: unknown
+  ): Promise<unknown> => {
+    if (!requestId || this._activeHostCalls.has(requestId)) {
+      throw new Error('Invalid or duplicate host call request id');
+    }
+    const handler = this._hostCallHandlers.get(hostId);
+    if (!handler) {
+      throw new Error(`No host call handler is registered for "${hostId}"`);
+    }
+    const controller = new AbortController();
+    this._activeHostCalls.set(requestId, { hostId, controller });
+    try {
+      return await handler(method, args, controller.signal);
+    } finally {
+      this._activeHostCalls.delete(requestId);
+    }
+  };
+
+  private _cancelHostCall = (requestId: string): void => {
+    this._activeHostCalls.get(requestId)?.controller.abort(
+      new Error('Host call aborted')
+    );
+  };
+
   private _unsupportedControlMessages = new Set<'input_reply'>();
   private readonly _inputSend: IKernel.SendMessage;
   private _activeExecution: {
@@ -645,6 +708,11 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
   private _runtimeReadyContext: JavaScriptKernel.IRuntimeReadyContext | null =
     null;
   private _runtimeMode: RuntimeMode;
+  private _hostCallHandlers = new Map<string, JavaScriptKernel.HostCallHandler>();
+  private _activeHostCalls = new Map<
+    string,
+    { hostId: string; controller: AbortController }
+  >();
 }
 
 /**
@@ -660,7 +728,21 @@ export namespace JavaScriptKernel {
     preloadModule: (moduleName: string) => Promise<void>;
     registerCommTarget: (target: IStartupCommTarget) => Promise<void>;
     unregisterCommTarget: (targetName: string) => Promise<void>;
+    registerHostCallHandler: (
+      hostId: string,
+      handler: HostCallHandler
+    ) => void;
+    unregisterHostCallHandler: (hostId: string) => void;
   }
+
+  /**
+   * Handles a request from code in the JavaScript runtime.
+   */
+  export type HostCallHandler = (
+    method: string,
+    args: unknown,
+    signal: AbortSignal
+  ) => unknown | Promise<unknown>;
 
   /**
    * Runtime context for iframe backend initialization.
