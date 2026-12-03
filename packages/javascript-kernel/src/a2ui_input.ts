@@ -70,11 +70,28 @@ export interface A2uiInputResult {
   data: JsonObject;
 }
 
+export type A2uiInputErrorReason =
+  | 'invalid_request'
+  | 'request_too_large'
+  | 'invalid_reply'
+  | 'frontend_error';
+
 /** An A2UI input request or reply was invalid or could not be completed. */
 export class A2uiInputError extends Error {
-  constructor(message: string) {
+  reason?: A2uiInputErrorReason;
+  code?: string;
+
+  constructor(
+    message: string,
+    reason: A2uiInputErrorReason = 'invalid_request',
+    code?: string
+  ) {
     super(message);
     this.name = 'A2uiInputError';
+    this.reason = reason;
+    if (code !== undefined) {
+      this.code = code;
+    }
   }
 }
 
@@ -83,21 +100,25 @@ export class A2uiInputCancelled extends A2uiInputError {
   constructor(message = 'A2UI input cancelled') {
     super(message);
     this.name = 'A2uiInputCancelled';
+    this.reason = undefined;
   }
 }
 
-export function utf8Size(value: string): number {
+export function utf8Size(
+  value: string,
+  reason: A2uiInputErrorReason = 'invalid_request'
+): number {
   let bytes = 0;
   for (let i = 0; i < value.length; i++) {
     const unit = value.charCodeAt(i);
     if (unit >= 0xd800 && unit <= 0xdbff) {
       const next = value.charCodeAt(++i);
       if (!(next >= 0xdc00 && next <= 0xdfff)) {
-        throw new A2uiInputError('Invalid Unicode');
+        throw new A2uiInputError('Invalid Unicode', reason);
       }
       bytes += 4;
     } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      throw new A2uiInputError('Invalid Unicode');
+      throw new A2uiInputError('Invalid Unicode', reason);
     } else {
       bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
     }
@@ -120,20 +141,25 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * dropped, as `JSON.stringify` would; anything else that JSON cannot
  * represent exactly is rejected.
  */
-export function copyJson(value: unknown, maxDepth: number, depth = 0): JsonValue {
+export function copyJson(
+  value: unknown,
+  maxDepth: number,
+  depth = 0,
+  reason: A2uiInputErrorReason = 'invalid_request'
+): JsonValue {
   if (depth > maxDepth) {
-    throw new A2uiInputError('Value is nested too deeply');
+    throw new A2uiInputError('Value is nested too deeply', reason);
   }
   if (value === null || typeof value === 'boolean') {
     return value;
   }
   if (typeof value === 'string') {
-    utf8Size(value);
+    utf8Size(value, reason);
     return value;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))) {
-      throw new A2uiInputError('Unsupported number');
+      throw new A2uiInputError('Unsupported number', reason);
     }
     return value;
   }
@@ -141,26 +167,26 @@ export function copyJson(value: unknown, maxDepth: number, depth = 0): JsonValue
     const result: JsonValue[] = [];
     for (let i = 0; i < value.length; i++) {
       if (!(i in value)) {
-        throw new A2uiInputError('Unsupported sparse array');
+        throw new A2uiInputError('Unsupported sparse array', reason);
       }
-      result.push(copyJson(value[i], maxDepth, depth + 1));
+      result.push(copyJson(value[i], maxDepth, depth + 1, reason));
     }
     return result;
   }
   if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length) {
-    throw new A2uiInputError('Unsupported value');
+    throw new A2uiInputError('Unsupported value', reason);
   }
   const result: JsonObject = {};
   for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
     if (!descriptor.enumerable || !('value' in descriptor)) {
-      throw new A2uiInputError('Unsupported object property');
+      throw new A2uiInputError('Unsupported object property', reason);
     }
     if (descriptor.value === undefined) {
       continue;
     }
-    utf8Size(key);
+    utf8Size(key, reason);
     Object.defineProperty(result, key, {
-      value: copyJson(descriptor.value, maxDepth, depth + 1),
+      value: copyJson(descriptor.value, maxDepth, depth + 1, reason),
       enumerable: true,
       writable: true,
       configurable: true,
@@ -170,7 +196,10 @@ export function copyJson(value: unknown, maxDepth: number, depth = 0): JsonValue
 }
 
 /** JSON.parse accepts duplicate keys, so check the valid JSON text for them. */
-function rejectDuplicateKeys(text: string): void {
+function rejectDuplicateKeys(
+  text: string,
+  reason: A2uiInputErrorReason
+): void {
   const stack: Array<{keys: Set<string>; expectingKey: boolean} | null> = [];
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
@@ -187,7 +216,7 @@ function rejectDuplicateKeys(text: string): void {
       if (object?.expectingKey) {
         const key: string = JSON.parse(text.slice(start, i + 1));
         if (object.keys.has(key)) {
-          throw new A2uiInputError('Duplicate JSON key');
+          throw new A2uiInputError('Duplicate JSON key', reason);
         }
         object.keys.add(key);
         object.expectingKey = false;
@@ -207,17 +236,21 @@ function rejectDuplicateKeys(text: string): void {
   }
 }
 
-function parseJson(text: string, description: string): unknown {
+function parseJson(
+  text: string,
+  description: string,
+  reason: A2uiInputErrorReason
+): unknown {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch (error) {
     if (error instanceof SyntaxError) {
-      throw new A2uiInputError(`Invalid JSON ${description}`);
+      throw new A2uiInputError(`Invalid JSON ${description}`, reason);
     }
     throw error;
   }
-  rejectDuplicateKeys(text);
+  rejectDuplicateKeys(text, reason);
   return value;
 }
 
@@ -246,7 +279,12 @@ function validateMessages(messages: unknown): JsonObject[] {
       `messages must be a list of 1 to ${A2UI_INPUT_LIMITS.messages} A2UI messages`,
     );
   }
-  const copied = copyJson(messages, A2UI_INPUT_LIMITS.requestDepth) as JsonValue[];
+  const copied = copyJson(
+    messages,
+    A2UI_INPUT_LIMITS.requestDepth,
+    0,
+    'invalid_request'
+  ) as JsonValue[];
   let surfaceId: string | undefined;
   copied.forEach((message, index) => {
     if (!isPlainObject(message) || message['version'] !== '1.0') {
@@ -286,7 +324,7 @@ function validateRequest(value: unknown): A2uiInputRequest {
   if (typeof value['prompt'] !== 'string') {
     throw new A2uiInputError('prompt must be a string');
   }
-  utf8Size(value['prompt']);
+  utf8Size(value['prompt'], 'invalid_request');
   const submit = value['submit'];
   const cancel = value['cancel'];
   if (!validActionNames(submit, 1) || !validActionNames(cancel, 0)) {
@@ -317,8 +355,8 @@ export function createA2uiInputRequest(
     cancel: options.cancel ? [...options.cancel] : ['cancel'],
   });
   const text = A2UI_INPUT_MARKER + JSON.stringify(request);
-  if (utf8Size(text) > A2UI_INPUT_LIMITS.requestBytes) {
-    throw new A2uiInputError('Request is too large');
+  if (utf8Size(text, 'invalid_request') > A2UI_INPUT_LIMITS.requestBytes) {
+    throw new A2uiInputError('Request is too large', 'request_too_large');
   }
   return text;
 }
@@ -332,26 +370,45 @@ export function parseA2uiInputRequest(prompt: string): A2uiInputRequest | undefi
     return undefined;
   }
   if (utf8Size(prompt) > A2UI_INPUT_LIMITS.requestBytes) {
-    throw new A2uiInputError('Request is too large');
+    throw new A2uiInputError('Request is too large', 'request_too_large');
   }
-  return validateRequest(parseJson(prompt.slice(A2UI_INPUT_MARKER.length), 'request'));
+  return validateRequest(
+    parseJson(
+      prompt.slice(A2UI_INPUT_MARKER.length),
+      'request',
+      'invalid_request'
+    )
+  );
 }
 
-function validateResult(value: unknown): A2uiInputResult {
+function validateResult(
+  value: unknown,
+  reason: A2uiInputErrorReason = 'invalid_reply'
+): A2uiInputResult {
   if (!isPlainObject(value)) {
-    throw new A2uiInputError('Invalid result');
+    throw new A2uiInputError('Invalid result', reason);
   }
   const {action, context, data} = value;
   if (typeof action !== 'string' || !ACTION_NAME.test(action)) {
-    throw new A2uiInputError('Invalid action name');
+    throw new A2uiInputError('Invalid action name', reason);
   }
   if (!isPlainObject(context) || !isPlainObject(data)) {
-    throw new A2uiInputError('Action context and data must be objects');
+    throw new A2uiInputError('Action context and data must be objects', reason);
   }
   return {
     action,
-    context: copyJson(context, A2UI_INPUT_LIMITS.replyDepth - 1) as JsonObject,
-    data: copyJson(data, A2UI_INPUT_LIMITS.replyDepth - 1) as JsonObject,
+    context: copyJson(
+      context,
+      A2UI_INPUT_LIMITS.replyDepth - 1,
+      0,
+      reason
+    ) as JsonObject,
+    data: copyJson(
+      data,
+      A2UI_INPUT_LIMITS.replyDepth - 1,
+      0,
+      reason
+    ) as JsonObject,
   };
 }
 
@@ -359,8 +416,8 @@ function validateResult(value: unknown): A2uiInputResult {
 export function encodeA2uiInputResult(result: A2uiInputResult): string {
   const safe = validateResult(result);
   const reply = JSON.stringify({status: 'ok', ...safe});
-  if (utf8Size(reply) > A2UI_INPUT_LIMITS.replyBytes) {
-    throw new A2uiInputError('Reply is too large');
+  if (utf8Size(reply, 'invalid_reply') > A2UI_INPUT_LIMITS.replyBytes) {
+    throw new A2uiInputError('Reply is too large', 'invalid_reply');
   }
   return reply;
 }
@@ -371,7 +428,7 @@ export function encodeA2uiInputFailure(code?: string): string {
     return '{"status":"cancelled"}';
   }
   if (!ERROR_CODE.test(code)) {
-    throw new A2uiInputError('Invalid error code');
+    throw new A2uiInputError('Invalid error code', 'invalid_request');
   }
   return `{"status":"error","code":"${code}"}`;
 }
@@ -381,12 +438,15 @@ export function encodeA2uiInputFailure(code?: string): string {
  * and `A2uiInputError` on errors or when the action is not a submit action.
  */
 export function decodeA2uiInputReply(raw: string, submit: readonly string[]): A2uiInputResult {
-  if (typeof raw !== 'string' || utf8Size(raw) > A2UI_INPUT_LIMITS.replyBytes) {
-    throw new A2uiInputError('Invalid or oversized reply');
+  if (
+    typeof raw !== 'string' ||
+    utf8Size(raw, 'invalid_reply') > A2UI_INPUT_LIMITS.replyBytes
+  ) {
+    throw new A2uiInputError('Invalid or oversized reply', 'invalid_reply');
   }
-  const reply = parseJson(raw, 'reply');
+  const reply = parseJson(raw, 'reply', 'invalid_reply');
   if (!isPlainObject(reply)) {
-    throw new A2uiInputError('Invalid reply envelope');
+    throw new A2uiInputError('Invalid reply envelope', 'invalid_reply');
   }
   const keys = Object.keys(reply).sort().join(',');
   if (keys === 'status' && reply['status'] === 'cancelled') {
@@ -398,18 +458,22 @@ export function decodeA2uiInputReply(raw: string, submit: readonly string[]): A2
     typeof reply['code'] === 'string' &&
     ERROR_CODE.test(reply['code'])
   ) {
-    throw new A2uiInputError(`Frontend A2UI input error: ${reply['code']}`);
+    throw new A2uiInputError(
+      `Frontend A2UI input error: ${reply['code']}`,
+      'frontend_error',
+      reply['code']
+    );
   }
   if (keys !== 'action,context,data,status' || reply['status'] !== 'ok') {
-    throw new A2uiInputError('Invalid reply envelope');
+    throw new A2uiInputError('Invalid reply envelope', 'invalid_reply');
   }
   const result = validateResult({
     action: reply['action'],
     context: reply['context'],
     data: reply['data'],
-  });
+  }, 'invalid_reply');
   if (!submit.includes(result.action)) {
-    throw new A2uiInputError('Reply action was not requested');
+    throw new A2uiInputError('Reply action was not requested', 'invalid_reply');
   }
   return result;
 }

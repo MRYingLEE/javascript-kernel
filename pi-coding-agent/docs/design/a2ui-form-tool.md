@@ -1,6 +1,6 @@
 # Design: `a2ui_form` Pi tool
 
-Status: final, ready for implementation
+Status: final, implementation complete
 Package: `@jupyterlite/pi-coding-agent` (`javascript-kernel/pi-coding-agent`)
 
 ## 1. Summary

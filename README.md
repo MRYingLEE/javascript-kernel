@@ -115,7 +115,9 @@ Number and slider fields resolve as numbers. Cancel (or Escape) rejects with
 showing them, and `Jupyter.a2uiInput` shows arbitrary A2UI v1.0 messages. The
 codec in `src/a2ui_input.ts` is a hand-maintained copy of the common
 `@a2ui/form` package's protocol and builder; update that package first when
-the protocol changes, then copy the change here.
+the protocol changes, then copy the change here. A2UI input options also accept
+an `AbortSignal` to cancel only that pending request; `Jupyter.input` accepts
+it as its third argument.
 
 ### Kernel startup extensions
 

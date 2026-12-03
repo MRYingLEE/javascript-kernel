@@ -68,9 +68,80 @@ describe('JavaScript runtime stdin', () => {
       false
     );
     expect(reply.status).toBe('error');
+    expect(output).toContainEqual(
+      expect.objectContaining({
+        type: 'execute_error',
+        bundle: expect.objectContaining({ ename: 'InputUnavailableError' })
+      })
+    );
     expect(output.some(message => message.type === 'input_request')).toBe(
       false
     );
+  });
+
+  it('aborts only the input request associated with its signal', async () => {
+    const controller = new AbortController();
+    Object.defineProperty(window, 'firstInputController', {
+      configurable: true,
+      value: controller
+    });
+    const execution = evaluator.execute(
+      'await Promise.allSettled([Jupyter.input("first", false, { signal: firstInputController.signal }), Jupyter.input("second")])',
+      1,
+      'execute-id',
+      true
+    );
+    const requests = output.filter(
+      (
+        message
+      ): message is Extract<RuntimeOutputMessage, { type: 'input_request' }> =>
+        message.type === 'input_request'
+    );
+    expect(requests).toHaveLength(2);
+
+    controller.abort();
+
+    expect(evaluator.replyInput(requests[0].requestId, 'late')).toBe(false);
+    expect(evaluator.replyInput(requests[1].requestId, 'answer')).toBe(true);
+    expect((await execution).status).toBe('ok');
+    Reflect.deleteProperty(window, 'firstInputController');
+  });
+
+  it('passes signals through both A2UI input helpers', async () => {
+    const a2uiController = new AbortController();
+    const formController = new AbortController();
+    Object.defineProperties(window, {
+      a2uiInputController: {
+        configurable: true,
+        value: a2uiController
+      },
+      formInputController: {
+        configurable: true,
+        value: formController
+      }
+    });
+    const execution = evaluator.execute(
+      'await Promise.allSettled([Jupyter.a2uiInput([{ version: "1.0", createSurface: { surfaceId: "form" } }], { signal: a2uiInputController.signal }), Jupyter.a2uiFormInput([{ name: "name" }], { signal: formInputController.signal })])',
+      1,
+      'execute-id',
+      true
+    );
+    const requests = output.filter(
+      (
+        message
+      ): message is Extract<RuntimeOutputMessage, { type: 'input_request' }> =>
+        message.type === 'input_request'
+    );
+    expect(requests).toHaveLength(2);
+
+    a2uiController.abort();
+    formController.abort();
+
+    expect(evaluator.replyInput(requests[0].requestId, 'late')).toBe(false);
+    expect(evaluator.replyInput(requests[1].requestId, 'late')).toBe(false);
+    expect((await execution).status).toBe('ok');
+    Reflect.deleteProperty(window, 'a2uiInputController');
+    Reflect.deleteProperty(window, 'formInputController');
   });
 
   it('registers a request before delivering it', async () => {

@@ -297,6 +297,34 @@ The JavaScript kernel treats ordinary objects passed to `display()` as values
 and renders them as JSON. Wrap a raw MIME bundle in `_toMime()` to render its
 MIME types instead.
 
+## A2UI forms
+
+Opt in to the `a2ui_form` tool by adding `createA2uiFormTool()` to the session's
+custom tools:
+
+```javascript
+import {
+  createAgentSession,
+  createA2uiFormTool,
+  createJupyterTools,
+} from "@jupyterlite/pi-coding-agent";
+
+const { session } = await createAgentSession({
+  customTools: [...createJupyterTools(), createA2uiFormTool()],
+});
+try {
+  await session.prompt("Ask me for the information you need to continue.");
+} finally {
+  session.dispose();
+}
+```
+
+Run the notebook cell with `allow_stdin: true`. The form uses the active
+execution's stdin channel, so the cell must await `session.prompt()` until the
+agent run finishes; returning early ends the execution and makes form input
+unavailable. Agent-authored forms are sent to the model provider with the
+user's answers, so never enter passwords, API keys, or other secrets in them.
+
 ## Development
 
 Run these commands from the `pi-coding-agent/` directory.

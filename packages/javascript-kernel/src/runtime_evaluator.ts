@@ -176,7 +176,11 @@ export class JavaScriptRuntimeEvaluator {
     }
   }
 
-  private _requestInput(prompt = '', password = false): Promise<string> {
+  private _requestInput(
+    prompt = '',
+    password = false,
+    signal?: AbortSignal
+  ): Promise<string> {
     if (typeof prompt !== 'string' || typeof password !== 'boolean') {
       return Promise.reject(
         new TypeError('Invalid input prompt or password flag')
@@ -184,14 +188,35 @@ export class JavaScriptRuntimeEvaluator {
     }
     const context = this._inputContext;
     if (!context?.allowStdin || !context.parentMessageId) {
-      return Promise.reject(
-        new Error('Stdin is not allowed for this execution')
-      );
+      const error = new Error('Stdin is not allowed for this execution');
+      error.name = 'InputUnavailableError';
+      return Promise.reject(error);
+    }
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason ?? new Error('Input request aborted'));
     }
     const parentMessageId = context.parentMessageId;
     const requestId = randomId();
     return new Promise<string>((resolve, reject) => {
-      this._pendingInputs.set(requestId, { resolve, reject });
+      const onAbort = () => this.cancelInput(requestId, 'aborted');
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
+      this._pendingInputs.set(requestId, {
+        resolve: value => {
+          cleanup();
+          resolve(value);
+        },
+        reject: error => {
+          cleanup();
+          reject(error);
+        }
+      });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) {
+        onAbort();
+      }
+      if (!this._pendingInputs.has(requestId)) {
+        return;
+      }
       try {
         Promise.resolve(
           this._onOutput({
@@ -557,8 +582,11 @@ export class JavaScriptRuntimeEvaluator {
       ...previousJupyter,
       comm: this._commManager,
       widgets: this._widgetClasses ?? {},
-      input: (prompt?: string, password?: boolean) =>
-        this._requestInput(prompt, password),
+      input: (
+        prompt?: string,
+        password?: boolean,
+        options?: { signal?: AbortSignal }
+      ) => this._requestInput(prompt, password, options?.signal),
       widgetInput: async (
         widget: Widget,
         options: { fields: string[]; prompt?: string }
@@ -599,7 +627,12 @@ export class JavaScriptRuntimeEvaluator {
    */
   private _a2uiInput = async (
     messages: unknown,
-    options?: { prompt?: string; submit?: unknown; cancel?: unknown }
+    options?: {
+      prompt?: string;
+      submit?: unknown;
+      cancel?: unknown;
+      signal?: AbortSignal;
+    }
   ) => {
     const opts = this._a2uiOptions(options);
     const copy = (names: unknown) =>
@@ -611,7 +644,7 @@ export class JavaScriptRuntimeEvaluator {
       cancel: copy(opts.cancel) as never
     });
     return decodeA2uiInputReply(
-      await this._requestInput(request),
+      await this._requestInput(request, false, opts.signal),
       submit as never
     );
   };
@@ -621,13 +654,15 @@ export class JavaScriptRuntimeEvaluator {
    */
   private _a2uiFormInput = async (
     fields: unknown,
-    options?: A2uiFormInputOptions
+    options?: A2uiFormInputOptions & { signal?: AbortSignal }
   ) => {
-    const opts = this._a2uiOptions(options) as A2uiFormInputOptions;
+    const opts = this._a2uiOptions(options) as A2uiFormInputOptions & {
+      signal?: AbortSignal;
+    };
     const request = createA2uiFormInputRequest(fields as never, opts);
     return decodeA2uiFormInputReply(
       fields as never,
-      await this._requestInput(request),
+      await this._requestInput(request, false, opts.signal),
       opts
     );
   };

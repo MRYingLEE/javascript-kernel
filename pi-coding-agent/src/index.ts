@@ -8,6 +8,14 @@ import {
   SettingsManager
 } from '@earendil-works/pi-coding-agent';
 import { emptyResourceLoader } from './resource-loader';
+export { createA2uiFormTool } from './a2ui-form-tool';
+export type {
+  A2uiFormErrorCode,
+  A2uiFormToolDetails,
+  IA2uiFormDisplay,
+  IA2uiFormShowOptions,
+  IA2uiInputResult
+} from './a2ui-form-tool';
 export { createJupyterTools } from './jupyter-tools';
 export type { IJupyterToolsOptions } from './jupyter-tools';
 export { createJupyterResourceLoader } from './resource-loader';
