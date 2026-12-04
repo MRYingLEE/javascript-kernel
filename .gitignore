@@ -123,3 +123,6 @@ dmypy.json
 # JupyterLite generated files
 .jupyterlite.doit.db
 _output
+
+/cockle-config.json
+/cockle_wasm_env/
