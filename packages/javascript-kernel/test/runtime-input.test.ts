@@ -199,7 +199,7 @@ describe('JavaScript runtime stdin', () => {
       if (message.type === 'input_request') {
         throw new Error('Cannot send request');
       }
-    });
+    }, jest.fn(async () => undefined), jest.fn());
     const reply = await remote.execute(
       'await Jupyter.input("broken")',
       1,
