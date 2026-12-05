@@ -71,3 +71,21 @@ describe('JavaScriptRuntimeEvaluator skipInputAndDisplayGlobals', () => {
     expect(scope.Jupyter.input).toBe(hostInput);
   });
 });
+
+describe('JavaScriptRuntimeEvaluator skipCommGlobal', () => {
+  it('omits Jupyter.comm and Jupyter.widgets when skipped', () => {
+    const scope: Record<string, any> = {};
+    const evaluator = new JavaScriptRuntimeEvaluator({
+      globalScope: scope,
+      onOutput: () => undefined,
+      skipCommGlobal: true
+    });
+
+    expect(scope.Jupyter.comm).toBeUndefined();
+    expect(scope.Jupyter.widgets).toBeUndefined();
+    expect(typeof scope.display).toBe('function');
+    expect(typeof scope.Jupyter.input).toBe('function');
+
+    evaluator.dispose();
+  });
+});

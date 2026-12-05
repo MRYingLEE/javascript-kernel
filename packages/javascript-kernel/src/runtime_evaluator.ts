@@ -40,6 +40,7 @@ export class JavaScriptRuntimeEvaluator {
       options.executor ?? new JavaScriptExecutor(options.globalScope);
     this._skipInputAndDisplayGlobals =
       options.skipInputAndDisplayGlobals ?? false;
+    this._skipCommGlobal = options.skipCommGlobal ?? false;
 
     this._commManager = new CommManager(options.onOutput);
     this._setupWidgets();
@@ -603,11 +604,13 @@ export class JavaScriptRuntimeEvaluator {
       this._previousJupyter !== null
         ? this._previousJupyter
         : {};
-    const jupyter: Record<string, unknown> = {
-      ...previousJupyter,
-      comm: this._commManager,
-      widgets: this._widgetClasses ?? {}
-    };
+    const jupyter: Record<string, unknown> = { ...previousJupyter };
+    if (!this._skipCommGlobal) {
+      Object.assign(jupyter, {
+        comm: this._commManager,
+        widgets: this._widgetClasses ?? {}
+      });
+    }
     if (!this._skipInputAndDisplayGlobals) {
       Object.assign(jupyter, {
         input: (
@@ -739,6 +742,7 @@ export class JavaScriptRuntimeEvaluator {
   private _previousJupyter: any;
   private _previousDisplay: any;
   private _skipInputAndDisplayGlobals: boolean;
+  private _skipCommGlobal: boolean;
   private _originalOnError: any;
   private _originalConsole: {
     log: Console['log'];
@@ -769,5 +773,10 @@ export namespace JavaScriptRuntimeEvaluator {
      * Use when the host owns those globals.
      */
     skipInputAndDisplayGlobals?: boolean;
+    /**
+     * Skip installing `Jupyter.comm` and `Jupyter.widgets`. Use when the
+     * host owns comm routing and must not run a second comm manager.
+     */
+    skipCommGlobal?: boolean;
   }
 }
