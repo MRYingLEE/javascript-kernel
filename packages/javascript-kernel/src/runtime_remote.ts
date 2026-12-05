@@ -3,6 +3,7 @@
 
 import { JavaScriptRuntimeEvaluator } from './runtime_evaluator';
 import type { JavaScriptExecutor } from './executor';
+import { installRuntimeHostApi } from './runtime_host_api';
 import type {
   IRemoteRuntimeApi,
   RuntimeHostCall,
@@ -18,19 +19,11 @@ export function createRemoteRuntimeApi(
   executor?: JavaScriptExecutor
 ): IRemoteRuntimeApi {
   let evaluator: JavaScriptRuntimeEvaluator | null = null;
-  let hostApi: { call: RuntimeHostApi['call'] } | null = null;
-  let previousHostApi: PropertyDescriptor | undefined;
+  let uninstallHostApi: (() => void) | null = null;
 
   const restoreHostApi = (): void => {
-    if (hostApi && globalScope.JupyterKernelHost === hostApi) {
-      if (previousHostApi) {
-        Object.defineProperty(globalScope, 'JupyterKernelHost', previousHostApi);
-      } else {
-        delete globalScope.JupyterKernelHost;
-      }
-    }
-    hostApi = null;
-    previousHostApi = undefined;
+    uninstallHostApi?.();
+    uninstallHostApi = null;
   };
 
   const ensureEvaluator = (): JavaScriptRuntimeEvaluator => {
@@ -74,20 +67,11 @@ export function createRemoteRuntimeApi(
           emitOutput(onOutput, message);
         }
       });
-      previousHostApi = Object.getOwnPropertyDescriptor(
+      uninstallHostApi = installRuntimeHostApi(
         globalScope,
-        'JupyterKernelHost'
+        onHostCall,
+        onHostCallCancel
       );
-      hostApi = {
-        call: async (hostId, method, args, signal) =>
-          callHost(onHostCall, onHostCallCancel, hostId, method, args, signal)
-      };
-      Object.defineProperty(globalScope, 'JupyterKernelHost', {
-        configurable: true,
-        enumerable: false,
-        writable: false,
-        value: hostApi
-      });
     },
 
     async execute(
@@ -192,56 +176,6 @@ export function createRemoteRuntimeApi(
       restoreHostApi();
     }
   };
-}
-
-interface RuntimeHostApi {
-  call(
-    hostId: string,
-    method: string,
-    args?: unknown,
-    signal?: AbortSignal
-  ): Promise<unknown>;
-}
-
-async function callHost(
-  onHostCall: RuntimeHostCall,
-  onHostCallCancel: RuntimeHostCallCancel,
-  hostId: string,
-  method: string,
-  args: unknown,
-  signal?: AbortSignal
-): Promise<unknown> {
-  if (!hostId || !method) {
-    throw new Error('A host id and method are required');
-  }
-  if (signal?.aborted) {
-    throw signal.reason ?? new Error('Host call aborted');
-  }
-  const requestId = crypto.randomUUID();
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    if (!signal) {
-      return;
-    }
-    onAbort = () => {
-      onHostCallCancel(requestId);
-      reject(signal.reason ?? new Error('Host call aborted'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    if (signal.aborted) {
-      onAbort();
-    }
-  });
-  try {
-    return await Promise.race([
-      onHostCall(requestId, hostId, method, args),
-      aborted
-    ]);
-  } finally {
-    if (onAbort) {
-      signal?.removeEventListener('abort', onAbort);
-    }
-  }
 }
 
 /**

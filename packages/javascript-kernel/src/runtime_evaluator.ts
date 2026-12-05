@@ -38,11 +38,15 @@ export class JavaScriptRuntimeEvaluator {
     this._onOutput = options.onOutput;
     this._executor =
       options.executor ?? new JavaScriptExecutor(options.globalScope);
+    this._skipInputAndDisplayGlobals =
+      options.skipInputAndDisplayGlobals ?? false;
 
     this._commManager = new CommManager(options.onOutput);
     this._setupWidgets();
     this._setupJupyterGlobal();
-    this._setupDisplay();
+    if (!this._skipInputAndDisplayGlobals) {
+      this._setupDisplay();
+    }
     this._setupConsoleOverrides();
   }
 
@@ -564,6 +568,9 @@ export class JavaScriptRuntimeEvaluator {
    * Restore previous display binding.
    */
   private _restoreDisplay(): void {
+    if (this._skipInputAndDisplayGlobals) {
+      return;
+    }
     if (this._previousDisplay === undefined) {
       delete this._globalScope.display;
       return;
@@ -596,48 +603,57 @@ export class JavaScriptRuntimeEvaluator {
       this._previousJupyter !== null
         ? this._previousJupyter
         : {};
-    this._globalScope.Jupyter = {
+    const jupyter: Record<string, unknown> = {
       ...previousJupyter,
       comm: this._commManager,
-      widgets: this._widgetClasses ?? {},
-      input: (
-        prompt?: string,
-        password?: boolean,
-        options?: { signal?: AbortSignal }
-      ) => this._requestInput(prompt, password, options?.signal),
-      widgetInput: async (
-        widget: Widget,
-        options: { fields: string[]; prompt?: string }
-      ) => {
-        if (
-          !(widget instanceof Widget) ||
-          this._commManager.getWidget(widget.commId) !== widget ||
-          !options ||
-          typeof options !== 'object' ||
-          !Array.isArray(options.fields)
-        ) {
-          throw new WidgetInputError('Invalid widget or widget input options');
-        }
-        const fields = [...options.fields];
-        const request = createWidgetInputRequest(
-          widget,
-          fields,
-          options.prompt === undefined ? 'Submit widget input' : options.prompt
-        );
-        const reply = await this._requestInput(request);
-        return decodeWidgetInputReply(reply, fields);
-      },
-      WidgetInputError,
-      WidgetInputCancelled,
-      a2uiInput: this._a2uiInput,
-      a2ui_input: this._a2uiInput,
-      a2uiForm,
-      a2ui_form: a2uiForm,
-      a2uiFormInput: this._a2uiFormInput,
-      a2ui_form_input: this._a2uiFormInput,
-      A2uiInputError,
-      A2uiInputCancelled
+      widgets: this._widgetClasses ?? {}
     };
+    if (!this._skipInputAndDisplayGlobals) {
+      Object.assign(jupyter, {
+        input: (
+          prompt?: string,
+          password?: boolean,
+          options?: { signal?: AbortSignal }
+        ) => this._requestInput(prompt, password, options?.signal),
+        widgetInput: async (
+          widget: Widget,
+          options: { fields: string[]; prompt?: string }
+        ) => {
+          if (
+            !(widget instanceof Widget) ||
+            this._commManager.getWidget(widget.commId) !== widget ||
+            !options ||
+            typeof options !== 'object' ||
+            !Array.isArray(options.fields)
+          ) {
+            throw new WidgetInputError(
+              'Invalid widget or widget input options'
+            );
+          }
+          const fields = [...options.fields];
+          const request = createWidgetInputRequest(
+            widget,
+            fields,
+            options.prompt === undefined
+              ? 'Submit widget input'
+              : options.prompt
+          );
+          const reply = await this._requestInput(request);
+          return decodeWidgetInputReply(reply, fields);
+        },
+        WidgetInputError,
+        WidgetInputCancelled,
+        a2uiInput: this._a2uiInput,
+        a2ui_input: this._a2uiInput,
+        a2uiForm,
+        a2ui_form: a2uiForm,
+        a2uiFormInput: this._a2uiFormInput,
+        a2ui_form_input: this._a2uiFormInput,
+        A2uiInputError,
+        A2uiInputCancelled
+      });
+    }
+    this._globalScope.Jupyter = jupyter;
   }
 
   /**
@@ -722,6 +738,7 @@ export class JavaScriptRuntimeEvaluator {
   private _widgetClasses: Record<string, unknown> | null = null;
   private _previousJupyter: any;
   private _previousDisplay: any;
+  private _skipInputAndDisplayGlobals: boolean;
   private _originalOnError: any;
   private _originalConsole: {
     log: Console['log'];
@@ -746,5 +763,11 @@ export namespace JavaScriptRuntimeEvaluator {
     globalScope: Record<string, any>;
     onOutput: RuntimeOutputHandler;
     executor?: JavaScriptExecutor;
+    /**
+     * Skip installing `display` and the input members of `Jupyter`
+     * (`input`, `widgetInput`, `a2ui*`, and the related error classes).
+     * Use when the host owns those globals.
+     */
+    skipInputAndDisplayGlobals?: boolean;
   }
 }
