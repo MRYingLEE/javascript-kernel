@@ -34,9 +34,9 @@
     "lib": "lib/"
   },
   "files": [
-    "lib/*.d.ts",
-    "lib/*.js.map",
-    "lib/*.js",
+    "lib/**/*.d.ts",
+    "lib/**/*.js.map",
+    "lib/**/*.js",
     "style/*.css",
     "style/index.js",
     "src/**/*.{ts,tsx}"
