@@ -63,9 +63,7 @@ describe('JavaScript kernel host calls', () => {
   it('forwards AbortSignal cancellation and rejects the pending call', async () => {
     const scope: Record<string, unknown> = {};
     const api = createRemoteRuntimeApi(scope);
-    const onHostCall = jest.fn(
-      () => new Promise<never>(() => {})
-    );
+    const onHostCall = jest.fn(() => new Promise<never>(() => {}));
     const onHostCallCancel = jest.fn();
     await api.initialize(
       { baseUrl: 'https://example.test/' },

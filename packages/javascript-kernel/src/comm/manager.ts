@@ -17,11 +17,9 @@ export interface IComm {
   close(data?: Record<string, unknown>): void;
   display(): void;
   onMsg:
-    | ((data: Record<string, unknown>, buffers?: ArrayBuffer[]) => void)
-    | null;
+    ((data: Record<string, unknown>, buffers?: ArrayBuffer[]) => void) | null;
   onClose:
-    | ((data: Record<string, unknown>, buffers?: ArrayBuffer[]) => void)
-    | null;
+    ((data: Record<string, unknown>, buffers?: ArrayBuffer[]) => void) | null;
 }
 
 /**

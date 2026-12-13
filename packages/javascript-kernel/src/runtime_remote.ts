@@ -18,13 +18,17 @@ export function createRemoteRuntimeApi(
   executor?: JavaScriptExecutor
 ): IRemoteRuntimeApi {
   let evaluator: JavaScriptRuntimeEvaluator | null = null;
-  let hostApi: { call: RuntimeHostApi['call'] } | null = null;
+  let hostApi: { call: IRuntimeHostApi['call'] } | null = null;
   let previousHostApi: PropertyDescriptor | undefined;
 
   const restoreHostApi = (): void => {
     if (hostApi && globalScope.JupyterKernelHost === hostApi) {
       if (previousHostApi) {
-        Object.defineProperty(globalScope, 'JupyterKernelHost', previousHostApi);
+        Object.defineProperty(
+          globalScope,
+          'JupyterKernelHost',
+          previousHostApi
+        );
       } else {
         delete globalScope.JupyterKernelHost;
       }
@@ -170,7 +174,7 @@ export function createRemoteRuntimeApi(
   };
 }
 
-interface RuntimeHostApi {
+interface IRuntimeHostApi {
   call(
     hostId: string,
     method: string,

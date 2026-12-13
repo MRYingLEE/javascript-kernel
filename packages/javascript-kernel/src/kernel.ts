@@ -550,7 +550,9 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
     this._hostCallHandlers.delete(hostId);
     for (const [requestId, active] of this._activeHostCalls) {
       if (active.hostId === hostId) {
-        active.controller.abort(new Error(`Host call handler "${hostId}" removed`));
+        active.controller.abort(
+          new Error(`Host call handler "${hostId}" removed`)
+        );
         this._activeHostCalls.delete(requestId);
       }
     }
@@ -579,9 +581,9 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
   };
 
   private _cancelHostCall = (requestId: string): void => {
-    this._activeHostCalls.get(requestId)?.controller.abort(
-      new Error('Host call aborted')
-    );
+    this._activeHostCalls
+      .get(requestId)
+      ?.controller.abort(new Error('Host call aborted'));
   };
 
   private _unsupportedControlMessages = new Set<'input_reply'>();
@@ -593,7 +595,10 @@ export class JavaScriptKernel extends BaseKernel implements IKernel {
   private _runtimeReadyContext: JavaScriptKernel.IRuntimeReadyContext | null =
     null;
   private _runtimeMode: RuntimeMode;
-  private _hostCallHandlers = new Map<string, JavaScriptKernel.HostCallHandler>();
+  private _hostCallHandlers = new Map<
+    string,
+    JavaScriptKernel.HostCallHandler
+  >();
   private _activeHostCalls = new Map<
     string,
     { hostId: string; controller: AbortController }
@@ -613,10 +618,7 @@ export namespace JavaScriptKernel {
     preloadModule: (moduleName: string) => Promise<void>;
     registerCommTarget: (target: IStartupCommTarget) => Promise<void>;
     unregisterCommTarget: (targetName: string) => Promise<void>;
-    registerHostCallHandler: (
-      hostId: string,
-      handler: HostCallHandler
-    ) => void;
+    registerHostCallHandler: (hostId: string, handler: HostCallHandler) => void;
     unregisterHostCallHandler: (hostId: string) => void;
   }
 
@@ -649,8 +651,7 @@ export namespace JavaScriptKernel {
    * Runtime context available from `onRuntimeReady`.
    */
   export type IRuntimeReadyContext =
-    | IIFrameRuntimeReadyContext
-    | IWorkerRuntimeReadyContext;
+    IIFrameRuntimeReadyContext | IWorkerRuntimeReadyContext;
 
   /**
    * A comm target handler exported by a startup module.
