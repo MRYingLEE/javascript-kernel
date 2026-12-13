@@ -132,7 +132,7 @@ jobs:
 
   deploy_lite:
     needs: build_lite
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/pi-agent-now'
     permissions:
       pages: write
       id-token: write
